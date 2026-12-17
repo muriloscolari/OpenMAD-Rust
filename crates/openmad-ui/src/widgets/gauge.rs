@@ -1,109 +1,133 @@
-//! Live travel gauge bar (0.00 mm - 3.50 mm) with actuation threshold and deadband markers.
+//! Live travel gauge bar (0.00 mm - 3.50 mm) with actuation threshold and deadband shading.
 
-use crate::theme::{with_alpha, BG_ELEVATED, BORDER_SUBTLE, GREEN_OK};
-use iced::mouse;
-use iced::widget::canvas::{self, Canvas, Frame, Geometry, Path, Stroke};
-use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
+use crate::theme::{
+    accent_deep, accent_hover, bg_elevated, border_subtle, green_ok, with_alpha,
+};
+use gpui::{
+    BorderStyle, Bounds, Corners, Edges, Hsla, ParentElement, Styled, canvas, div, hsla,
+    linear_color_stop, linear_gradient, point, px, quad, size,
+};
 
-pub struct TravelGaugeBar {
-    pub live_mm: f32,
-    pub peak_mm: f32,
-    pub actuation_mm: f32,
-    pub dead_top_mm: f32,
-    pub dead_bot_mm: f32,
-    pub accent: Color,
-}
+pub fn render_travel_gauge(
+    live_mm: f32,
+    peak_mm: f32,
+    actuation_mm: f32,
+    dead_top_mm: f32,
+    dead_bot_mm: f32,
+    accent: Hsla,
+) -> gpui::Div {
+    let bar = canvas(
+        move |_bounds, _window, _cx| {},
+        move |bounds, _, window, _cx| {
+            let w = bounds.size.width;
+            let h = bounds.size.height;
+            let ox = bounds.origin.x;
+            let oy = bounds.origin.y;
 
-impl TravelGaugeBar {
-    pub fn view<'a, M: 'a>(self) -> Element<'a, M> {
-        Canvas::new(self)
-            .width(Length::Fill)
-            .height(Length::Fixed(18.0))
-            .into()
-    }
-}
+            // Track background
+            window.paint_quad(quad(
+                bounds,
+                Corners::all(px(10.0)),
+                bg_elevated(),
+                Edges::all(px(1.0)),
+                border_subtle(),
+                BorderStyle::Solid,
+            ));
 
-impl<M> canvas::Program<M> for TravelGaugeBar {
-    type State = ();
+            // Top dead-band shading
+            if dead_top_mm > 0.01 {
+                let dz_w = (w * (dead_top_mm / 3.5).clamp(0.0, 0.35)).max(px(6.0));
+                let r = (dz_w * 0.5).min(px(10.0));
+                window.paint_quad(quad(
+                    Bounds::new(point(ox, oy), size(dz_w, h)),
+                    Corners {
+                        top_left: r,
+                        bottom_left: r,
+                        top_right: px(0.0),
+                        bottom_right: px(0.0),
+                    },
+                    hsla(0.0, 0.0, 1.0, 0.06),
+                    Edges::all(px(0.0)),
+                    hsla(0.0, 0.0, 0.0, 0.0),
+                    BorderStyle::Solid,
+                ));
+            }
 
-    fn draw(
-        &self,
-        _state: &Self::State,
-        renderer: &Renderer,
-        _theme: &Theme,
-        bounds: Rectangle,
-        _cursor: mouse::Cursor,
-    ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
+            // Bottom dead-band shading
+            if dead_bot_mm > 0.01 {
+                let dz_w = (w * (dead_bot_mm / 3.5).clamp(0.0, 0.35)).max(px(6.0));
+                let r = (dz_w * 0.5).min(px(10.0));
+                window.paint_quad(quad(
+                    Bounds::new(point(ox + w - dz_w, oy), size(dz_w, h)),
+                    Corners {
+                        top_left: px(0.0),
+                        bottom_left: px(0.0),
+                        top_right: r,
+                        bottom_right: r,
+                    },
+                    hsla(0.0, 0.0, 1.0, 0.06),
+                    Edges::all(px(0.0)),
+                    hsla(0.0, 0.0, 0.0, 0.0),
+                    BorderStyle::Solid,
+                ));
+            }
 
-        let track = Path::rounded_rectangle(Point::ORIGIN, bounds.size(), 9.0.into());
-        frame.fill(&track, BG_ELEVATED);
-        frame.stroke(
-            &track,
-            Stroke::default().with_color(BORDER_SUBTLE).with_width(1.0),
-        );
+            // Peak ghost fill
+            let peak_frac = (peak_mm / 3.5).clamp(0.0, 1.0);
+            if peak_frac > 0.01 {
+                let peak_w = (w * peak_frac).max(px(8.0));
+                window.paint_quad(quad(
+                    Bounds::new(point(ox, oy), size(peak_w, h)),
+                    Corners::all(px(10.0)),
+                    with_alpha(accent, 0.24),
+                    Edges::all(px(0.0)),
+                    hsla(0.0, 0.0, 0.0, 0.0),
+                    BorderStyle::Solid,
+                ));
+            }
 
-        // Top and bottom dead zone shading
-        if self.dead_top_mm > 0.01 {
-            let w = (bounds.width * (self.dead_top_mm / 3.5).clamp(0.0, 0.35)).max(2.0);
-            let dz = Path::rounded_rectangle(
-                Point::ORIGIN,
-                Size::new(w, bounds.height),
-                9.0.into(),
-            );
-            frame.fill(&dz, Color::from_rgba(1.0, 1.0, 1.0, 0.05));
-        }
-        if self.dead_bot_mm > 0.01 {
-            let w = (bounds.width * (self.dead_bot_mm / 3.5).clamp(0.0, 0.35)).max(2.0);
-            let dz = Path::rounded_rectangle(
-                Point::new(bounds.width - w, 0.0),
-                Size::new(w, bounds.height),
-                9.0.into(),
-            );
-            frame.fill(&dz, Color::from_rgba(1.0, 1.0, 1.0, 0.05));
-        }
+            // Live travel fill with smooth horizontal gradient
+            let live_frac = (live_mm / 3.5).clamp(0.0, 1.0);
+            if live_frac > 0.01 {
+                let live_w = (w * live_frac).max(px(8.0));
+                let fill_bg = if live_mm >= actuation_mm {
+                    linear_gradient(
+                        90.0,
+                        linear_color_stop(with_alpha(green_ok(), 0.78), 0.0),
+                        linear_color_stop(green_ok(), 1.0),
+                    )
+                } else {
+                    linear_gradient(
+                        90.0,
+                        linear_color_stop(accent_deep(accent), 0.0),
+                        linear_color_stop(accent_hover(accent), 1.0),
+                    )
+                };
+                window.paint_quad(quad(
+                    Bounds::new(point(ox, oy), size(live_w, h)),
+                    Corners::all(px(10.0)),
+                    fill_bg,
+                    Edges::all(px(0.0)),
+                    hsla(0.0, 0.0, 0.0, 0.0),
+                    BorderStyle::Solid,
+                ));
+            }
 
-        let peak_frac = (self.peak_mm / 3.5).clamp(0.0, 1.0);
-        if peak_frac > 0.01 {
-            let peak_w = (bounds.width * peak_frac).max(8.0);
-            let peak_bar = Path::rounded_rectangle(
-                Point::ORIGIN,
-                Size::new(peak_w, bounds.height),
-                9.0.into(),
-            );
-            frame.fill(&peak_bar, with_alpha(self.accent, 0.24));
-        }
+            // Actuation marker tick
+            let act_frac = (actuation_mm / 3.5).clamp(0.0, 1.0);
+            let tick_x = ox + (w * act_frac).clamp(px(3.0), w - px(3.0));
+            window.paint_quad(quad(
+                Bounds::new(point(tick_x - px(1.2), oy + px(2.0)), size(px(2.4), h - px(4.0))),
+                Corners::all(px(2.0)),
+                hsla(0.0, 0.0, 1.0, 0.92),
+                Edges::all(px(0.0)),
+                hsla(0.0, 0.0, 0.0, 0.0),
+                BorderStyle::Solid,
+            ));
+        },
+    )
+    .w_full()
+    .h(px(20.0));
 
-        let live_frac = (self.live_mm / 3.5).clamp(0.0, 1.0);
-        if live_frac > 0.01 {
-            let live_w = (bounds.width * live_frac).max(8.0);
-            let fill_color = if self.live_mm >= self.actuation_mm {
-                GREEN_OK
-            } else {
-                self.accent
-            };
-            let live_bar = Path::rounded_rectangle(
-                Point::ORIGIN,
-                Size::new(live_w, bounds.height),
-                9.0.into(),
-            );
-            frame.fill(&live_bar, fill_color);
-        }
-
-        // Actuation marker tick
-        let act_frac = (self.actuation_mm / 3.5).clamp(0.0, 1.0);
-        let tick_x = (bounds.width * act_frac).clamp(2.0, bounds.width - 2.0);
-        let tick = Path::line(
-            Point::new(tick_x, 2.0),
-            Point::new(tick_x, bounds.height - 2.0),
-        );
-        frame.stroke(
-            &tick,
-            Stroke::default()
-                .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.90))
-                .with_width(2.0),
-        );
-
-        vec![frame.into_geometry()]
-    }
+    div().w_full().child(bar)
 }

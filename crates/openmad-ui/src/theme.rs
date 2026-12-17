@@ -1,66 +1,160 @@
-//! Dark Mode design system, static Inter typography, Lucide icon font, and dynamic keyboard accent.
+//! Obsidian Studio dark design system, Inter typography, Lucide icon font, and dynamic keyboard accent.
 
-use iced::font::Weight;
-use iced::widget::{button, container, pick_list, slider, text_input, toggler};
-use iced::{Background, Border, Color, Font, Shadow, Vector};
+use gpui::{
+    App, BoxShadow, Hsla, Pixels, Rgba, SharedString, hsla, linear_color_stop, linear_gradient,
+    point, px, rgba,
+};
+use std::borrow::Cow;
 
 pub const INTER_REGULAR_BYTES: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
 pub const INTER_MEDIUM_BYTES: &[u8] = include_bytes!("../../../assets/fonts/Inter-Medium.ttf");
 pub const INTER_SEMIBOLD_BYTES: &[u8] = include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf");
 pub const LUCIDE_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/lucide.ttf");
 
-pub const FONT_INTER: Font = Font::with_name("Inter");
-pub const FONT_MEDIUM: Font = Font {
-    weight: Weight::Medium,
-    ..Font::with_name("Inter")
-};
-pub const FONT_SEMIBOLD: Font = Font {
-    weight: Weight::Semibold,
-    ..Font::with_name("Inter")
-};
-pub const FONT_LUCIDE: Font = Font::with_name("lucide");
+pub const FONT_INTER: &str = "Inter";
+pub const FONT_LUCIDE: &str = "lucide";
 
-pub mod type_scale {
-    pub const DISPLAY: u16 = 28;
-    pub const TITLE: u16 = 18;
-    pub const HEADING: u16 = 14;
-    pub const BODY: u16 = 13;
-    pub const CAPTION: u16 = 11;
+pub fn register_fonts(cx: &App) {
+    let fonts: Vec<Cow<'static, [u8]>> = vec![
+        Cow::Borrowed(INTER_REGULAR_BYTES),
+        Cow::Borrowed(INTER_MEDIUM_BYTES),
+        Cow::Borrowed(INTER_SEMIBOLD_BYTES),
+        Cow::Borrowed(LUCIDE_FONT_BYTES),
+    ];
+    let _ = cx.text_system().add_fonts(fonts);
 }
 
-pub const SP_XS: u16 = 4;
-pub const SP_SM: u16 = 8;
-pub const SP_MD: u16 = 12;
-pub const SP_LG: u16 = 16;
-pub const SP_XL: u16 = 24;
+pub fn font_inter() -> SharedString {
+    SharedString::from(FONT_INTER)
+}
 
-pub const R_SM: f32 = 6.0;
+pub fn font_lucide() -> SharedString {
+    SharedString::from(FONT_LUCIDE)
+}
+
+pub mod type_scale {
+    pub const DISPLAY: f32 = 30.0;
+    pub const TITLE: f32 = 18.0;
+    pub const HEADING: f32 = 14.0;
+    pub const BODY: f32 = 13.0;
+    pub const CAPTION: f32 = 11.5;
+}
+
+pub const R_SM: f32 = 7.0;
 pub const R_MD: f32 = 10.0;
 pub const R_LG: f32 = 14.0;
 
-pub const BG_BASE: Color = Color::from_rgb(0.055, 0.055, 0.071); // #0E0E12
-pub const BG_SIDEBAR: Color = Color::from_rgb(0.075, 0.075, 0.094); // #131318
-pub const BG_HEADER: Color = Color::from_rgb(0.067, 0.067, 0.086); // #111116
-pub const BG_SURFACE: Color = Color::from_rgb(0.094, 0.094, 0.118); // #18181E
-pub const BG_ELEVATED: Color = Color::from_rgb(0.133, 0.133, 0.165); // #22222A
-pub const BG_HOVER: Color = Color::from_rgb(0.173, 0.173, 0.212); // #2C2C36
-pub const BG_SEGMENT: Color = Color::from_rgb(0.071, 0.071, 0.090); // #121217
+#[inline]
+pub fn rgb8(r: u8, g: u8, b: u8) -> Hsla {
+    Rgba {
+        r: r as f32 / 255.0,
+        g: g as f32 / 255.0,
+        b: b as f32 / 255.0,
+        a: 1.0,
+    }
+    .into()
+}
 
-pub const BORDER_SUBTLE: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.07);
-pub const BORDER_GLASS_TOP: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.11);
-pub const BORDER_STRONG: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.17);
+#[inline]
+pub fn rgba8(r: u8, g: u8, b: u8, a: f32) -> Hsla {
+    Rgba {
+        r: r as f32 / 255.0,
+        g: g as f32 / 255.0,
+        b: b as f32 / 255.0,
+        a: a.clamp(0.0, 1.0),
+    }
+    .into()
+}
 
-pub const TEXT_PRIMARY: Color = Color::from_rgb(0.961, 0.961, 0.969); // #F5F5F7
-pub const TEXT_SECONDARY: Color = Color::from_rgb(0.675, 0.675, 0.710); // #ACAEB5
-pub const TEXT_MUTED: Color = Color::from_rgb(0.467, 0.467, 0.506); // #777781
+#[inline]
+pub fn with_alpha(c: Hsla, a: f32) -> Hsla {
+    Hsla {
+        a: a.clamp(0.0, 1.0),
+        ..c
+    }
+}
 
-pub const ACCENT_BLUE: Color = Color::from_rgb(0.039, 0.518, 1.0); // #0A84FF
-pub const GREEN_OK: Color = Color::from_rgb(0.188, 0.820, 0.345); // #30D158
-pub const AMBER_WARN: Color = Color::from_rgb(1.0, 0.624, 0.039); // #FF9F0A
-pub const RED_DANGER: Color = Color::from_rgb(1.0, 0.271, 0.227); // #FF453A
+#[inline]
+pub fn mix_hsla(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    let t = t.clamp(0.0, 1.0);
+    let ra: Rgba = a.into();
+    let rb: Rgba = b.into();
+    Rgba {
+        r: ra.r + (rb.r - ra.r) * t,
+        g: ra.g + (rb.g - ra.g) * t,
+        b: ra.b + (rb.b - ra.b) * t,
+        a: ra.a + (rb.a - ra.a) * t,
+    }
+    .into()
+}
 
-/// Derives a legible dark-mode UI accent color from the keyboard's active RGB color.
-pub fn dynamic_accent(rgb: [u8; 3]) -> Color {
+// Refined Obsidian Studio palette
+pub fn bg_base() -> Hsla {
+    rgb8(9, 10, 14) // #090A0E
+}
+pub fn bg_sidebar() -> Hsla {
+    rgb8(13, 14, 20) // #0D0E14
+}
+pub fn bg_header() -> Hsla {
+    rgb8(11, 12, 18) // #0B0C12
+}
+pub fn bg_surface() -> Hsla {
+    rgb8(19, 20, 28) // #13141C
+}
+pub fn bg_surface_top() -> Hsla {
+    rgb8(23, 25, 34) // #171922
+}
+pub fn bg_elevated() -> Hsla {
+    rgb8(27, 29, 39) // #1B1D27
+}
+pub fn bg_hover() -> Hsla {
+    rgb8(36, 39, 52) // #242734
+}
+pub fn bg_segment() -> Hsla {
+    rgb8(13, 14, 20) // #0D0E14
+}
+pub fn bg_input() -> Hsla {
+    rgb8(11, 12, 17) // #0B0C11
+}
+
+pub fn border_subtle() -> Hsla {
+    rgba8(255, 255, 255, 0.07)
+}
+pub fn border_glass_top() -> Hsla {
+    rgba8(255, 255, 255, 0.12)
+}
+pub fn border_strong() -> Hsla {
+    rgba8(255, 255, 255, 0.18)
+}
+
+pub fn text_primary() -> Hsla {
+    rgb8(244, 245, 249) // #F4F5F9
+}
+pub fn text_secondary() -> Hsla {
+    rgb8(168, 172, 186) // #A8ACBA
+}
+pub fn text_muted() -> Hsla {
+    rgb8(112, 116, 134) // #707486
+}
+
+pub fn accent_blue() -> Hsla {
+    rgb8(10, 132, 255) // #0A84FF
+}
+pub fn green_ok() -> Hsla {
+    rgb8(48, 209, 88) // #30D158
+}
+pub fn amber_warn() -> Hsla {
+    rgb8(255, 159, 10) // #FF9F0A
+}
+pub fn red_danger() -> Hsla {
+    rgb8(255, 69, 58) // #FF453A
+}
+pub fn cyan_rt() -> Hsla {
+    rgb8(100, 210, 255) // #64D2FF
+}
+
+/// Derives a crisp dark-mode UI accent color from the keyboard's active RGB color.
+pub fn dynamic_accent(rgb: [u8; 3]) -> Hsla {
     let r = rgb[0] as f32 / 255.0;
     let g = rgb[1] as f32 / 255.0;
     let b = rgb[2] as f32 / 255.0;
@@ -68,493 +162,118 @@ pub fn dynamic_accent(rgb: [u8; 3]) -> Color {
     let min = r.min(g).min(b);
     let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
-    // Fallback to Apple Blue if keyboard is off/black or pure dark gray
     if max < 0.08 {
-        return ACCENT_BLUE;
+        return accent_blue();
     }
 
-    // Near-white or very unsaturated: use a crisp cool-white/ice tint so it stays distinct from borders
     if max - min < 0.08 && lum > 0.75 {
-        return Color::from_rgb(0.38, 0.68, 1.0);
+        return Rgba {
+            r: 0.36,
+            g: 0.68,
+            b: 1.0,
+            a: 1.0,
+        }
+        .into();
     }
 
-    // Lift very dark colors so they always read clearly against #18181E
     let boost = if lum < 0.30 {
         (0.42 / lum.max(0.08)).min(2.2)
     } else {
         1.0
     };
-    Color::from_rgb(
-        (r * boost).clamp(0.12, 1.0),
-        (g * boost).clamp(0.12, 1.0),
-        (b * boost).clamp(0.12, 1.0),
-    )
+    Rgba {
+        r: (r * boost).clamp(0.14, 1.0),
+        g: (g * boost).clamp(0.14, 1.0),
+        b: (b * boost).clamp(0.14, 1.0),
+        a: 1.0,
+    }
+    .into()
 }
 
-pub fn accent_hover(c: Color) -> Color {
-    Color::from_rgb(
-        (c.r + (1.0 - c.r) * 0.18).min(1.0),
-        (c.g + (1.0 - c.g) * 0.18).min(1.0),
-        (c.b + (1.0 - c.b) * 0.18).min(1.0),
-    )
+pub fn accent_hover(c: Hsla) -> Hsla {
+    let r: Rgba = c.into();
+    Rgba {
+        r: (r.r + (1.0 - r.r) * 0.16).min(1.0),
+        g: (r.g + (1.0 - r.g) * 0.16).min(1.0),
+        b: (r.b + (1.0 - r.b) * 0.16).min(1.0),
+        a: r.a,
+    }
+    .into()
 }
 
-/// Returns dark or white text for maximum readability on a solid accent button.
-pub fn contrast_on(c: Color) -> Color {
-    let lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-    if lum > 0.62 {
-        Color::from_rgb(0.06, 0.06, 0.08)
+pub fn accent_deep(c: Hsla) -> Hsla {
+    let r: Rgba = c.into();
+    Rgba {
+        r: (r.r * 0.78).clamp(0.0, 1.0),
+        g: (r.g * 0.78).clamp(0.0, 1.0),
+        b: (r.b * 0.78).clamp(0.0, 1.0),
+        a: r.a,
+    }
+    .into()
+}
+
+/// Returns dark or white text for maximum legibility on a solid accent button.
+pub fn contrast_on(c: Hsla) -> Hsla {
+    let r: Rgba = c.into();
+    let lum = 0.2126 * r.r + 0.7152 * r.g + 0.0722 * r.b;
+    if lum > 0.60 {
+        rgb8(14, 15, 20)
     } else {
-        Color::WHITE
+        hsla(0.0, 0.0, 1.0, 1.0)
     }
 }
 
-pub fn with_alpha(c: Color, a: f32) -> Color {
-    Color::from_rgba(c.r, c.g, c.b, a)
-}
-
-pub fn app_theme() -> iced::Theme {
-    iced::Theme::custom(
-        "OpenMAD Dark".to_string(),
-        iced::theme::Palette {
-            background: BG_BASE,
-            text: TEXT_PRIMARY,
-            primary: ACCENT_BLUE,
-            success: GREEN_OK,
-            danger: RED_DANGER,
-        },
+pub fn card_background() -> gpui::Background {
+    linear_gradient(
+        180.0,
+        linear_color_stop(bg_surface_top(), 0.0),
+        linear_color_stop(bg_surface(), 1.0),
     )
 }
 
-pub fn sidebar_style(_theme: &iced::Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(BG_SIDEBAR)),
-        border: Border {
-            color: BORDER_SUBTLE,
-            width: 1.0,
-            radius: 0.0.into(),
+pub fn primary_button_bg(accent: Hsla) -> gpui::Background {
+    linear_gradient(
+        180.0,
+        linear_color_stop(accent_hover(accent), 0.0),
+        linear_color_stop(accent, 1.0),
+    )
+}
+
+pub fn card_shadow() -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: rgba(0x00000048).into(),
+        offset: point(px(0.0), px(8.0)),
+        blur_radius: px(24.0),
+        spread_radius: px(-2.0),
+        inset: false,
+    }]
+}
+
+pub fn popover_shadow() -> Vec<BoxShadow> {
+    vec![
+        BoxShadow {
+            color: rgba(0x00000099).into(),
+            offset: point(px(0.0), px(14.0)),
+            blur_radius: px(36.0),
+            spread_radius: px(0.0),
+            inset: false,
         },
-        shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.30),
-            offset: Vector::new(4.0, 0.0),
-            blur_radius: 16.0,
+        BoxShadow {
+            color: rgba(0x00000055).into(),
+            offset: point(px(0.0), px(2.0)),
+            blur_radius: px(8.0),
+            spread_radius: px(0.0),
+            inset: false,
         },
-        ..Default::default()
-    }
+    ]
 }
 
-pub fn header_style(_theme: &iced::Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(BG_HEADER)),
-        border: Border {
-            color: BORDER_SUBTLE,
-            width: 1.0,
-            radius: 0.0.into(),
-        },
-        ..Default::default()
-    }
-}
-
-pub fn card_style(_theme: &iced::Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(BG_SURFACE)),
-        border: Border {
-            color: BORDER_GLASS_TOP,
-            width: 1.0,
-            radius: R_LG.into(),
-        },
-        shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.28),
-            offset: Vector::new(0.0, 6.0),
-            blur_radius: 18.0,
-        },
-        ..Default::default()
-    }
-}
-
-pub fn elevated_card_style(_theme: &iced::Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(BG_ELEVATED)),
-        border: Border {
-            color: BORDER_SUBTLE,
-            width: 1.0,
-            radius: R_MD.into(),
-        },
-        ..Default::default()
-    }
-}
-
-pub fn pill_style(_theme: &iced::Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(BG_BASE)),
-        border: Border {
-            color: BORDER_SUBTLE,
-            width: 1.0,
-            radius: R_SM.into(),
-        },
-        ..Default::default()
-    }
-}
-
-pub fn segmented_bar_style(_theme: &iced::Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(BG_SEGMENT)),
-        border: Border {
-            color: BORDER_SUBTLE,
-            width: 1.0,
-            radius: R_MD.into(),
-        },
-        ..Default::default()
-    }
-}
-
-pub fn badge_style(color: Color) -> impl Fn(&iced::Theme) -> container::Style {
-    move |_| container::Style {
-        background: Some(Background::Color(with_alpha(color, 0.14))),
-        border: Border {
-            color: with_alpha(color, 0.38),
-            width: 1.0,
-            radius: 20.0.into(),
-        },
-        ..Default::default()
-    }
-}
-
-pub fn warn_banner_style(_theme: &iced::Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(Color::from_rgba(1.0, 0.624, 0.039, 0.12))),
-        border: Border {
-            color: Color::from_rgba(1.0, 0.624, 0.039, 0.35),
-            width: 1.0,
-            radius: R_MD.into(),
-        },
-        ..Default::default()
-    }
-}
-
-pub fn toast_style(is_err: bool) -> impl Fn(&iced::Theme) -> container::Style {
-    move |_| {
-        let accent = if is_err { RED_DANGER } else { GREEN_OK };
-        container::Style {
-            background: Some(Background::Color(BG_ELEVATED)),
-            border: Border {
-                color: with_alpha(accent, 0.75),
-                width: 1.0,
-                radius: R_MD.into(),
-            },
-            shadow: Shadow {
-                color: Color::from_rgba(0.0, 0.0, 0.0, 0.55),
-                offset: Vector::new(0.0, 8.0),
-                blur_radius: 22.0,
-            },
-            ..Default::default()
-        }
-    }
-}
-
-pub fn nav_button_style(
-    active: bool,
-    accent: Color,
-) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let bg = if active {
-            with_alpha(accent, 0.15)
-        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-            BG_SURFACE
-        } else {
-            Color::TRANSPARENT
-        };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            text_color: if active { TEXT_PRIMARY } else { TEXT_SECONDARY },
-            border: Border {
-                color: if active {
-                    with_alpha(accent, 0.40)
-                } else {
-                    Color::TRANSPARENT
-                },
-                width: 1.0,
-                radius: R_MD.into(),
-            },
-            ..Default::default()
-        }
-    }
-}
-
-pub fn tab_button_style(
-    active: bool,
-    accent: Color,
-) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let bg = if active {
-            accent
-        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-            BG_ELEVATED
-        } else {
-            Color::TRANSPARENT
-        };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            text_color: if active {
-                contrast_on(accent)
-            } else {
-                TEXT_SECONDARY
-            },
-            border: Border {
-                color: if active { accent } else { Color::TRANSPARENT },
-                width: 1.0,
-                radius: 8.0.into(),
-            },
-            ..Default::default()
-        }
-    }
-}
-
-pub fn swatch_button_style(
-    color: Color,
-    selected: bool,
-) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
-    move |_, status| button::Style {
-        background: Some(Background::Color(color)),
-        text_color: Color::WHITE,
-        border: Border {
-            color: if selected || matches!(status, button::Status::Hovered | button::Status::Pressed)
-            {
-                Color::WHITE
-            } else {
-                BORDER_STRONG
-            },
-            width: if selected { 2.2 } else { 1.2 },
-            radius: 999.0.into(),
-        },
-        ..Default::default()
-    }
-}
-
-pub fn primary_button_style(
-    accent: Color,
-) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let bg = match status {
-            button::Status::Hovered | button::Status::Pressed => accent_hover(accent),
-            button::Status::Disabled => with_alpha(accent, 0.35),
-            _ => accent,
-        };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            text_color: contrast_on(bg),
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: 8.0.into(),
-            },
-            ..Default::default()
-        }
-    }
-}
-
-pub fn toggle_primary_style(
-    active: bool,
-    accent: Color,
-) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
-    move |theme, status| {
-        if active {
-            primary_button_style(accent)(theme, status)
-        } else {
-            secondary_button_style(theme, status)
-        }
-    }
-}
-
-pub fn confirm_button_style(
-    danger: bool,
-    accent: Color,
-) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
-    move |theme, status| {
-        if danger {
-            danger_button_style(theme, status)
-        } else {
-            primary_button_style(accent)(theme, status)
-        }
-    }
-}
-
-pub fn secondary_button_style(_theme: &iced::Theme, status: button::Status) -> button::Style {
-    let (bg, txt) = match status {
-        button::Status::Hovered => (BG_HOVER, TEXT_PRIMARY),
-        button::Status::Pressed => (BG_SURFACE, TEXT_PRIMARY),
-        button::Status::Disabled => (with_alpha(BG_ELEVATED, 0.5), TEXT_MUTED),
-        _ => (BG_ELEVATED, TEXT_PRIMARY),
-    };
-    button::Style {
-        background: Some(Background::Color(bg)),
-        text_color: txt,
-        border: Border {
-            color: BORDER_SUBTLE,
-            width: 1.0,
-            radius: 8.0.into(),
-        },
-        ..Default::default()
-    }
-}
-
-pub fn ghost_button_style(_theme: &iced::Theme, status: button::Status) -> button::Style {
-    let bg = match status {
-        button::Status::Hovered | button::Status::Pressed => BG_ELEVATED,
-        _ => Color::TRANSPARENT,
-    };
-    button::Style {
-        background: Some(Background::Color(bg)),
-        text_color: TEXT_SECONDARY,
-        border: Border {
-            color: Color::TRANSPARENT,
-            width: 0.0,
-            radius: 8.0.into(),
-        },
-        ..Default::default()
-    }
-}
-
-pub fn danger_button_style(_theme: &iced::Theme, status: button::Status) -> button::Style {
-    let bg = match status {
-        button::Status::Hovered | button::Status::Pressed => {
-            Color::from_rgba(1.0, 0.271, 0.227, 0.28)
-        }
-        button::Status::Disabled => Color::from_rgba(1.0, 0.271, 0.227, 0.06),
-        _ => Color::from_rgba(1.0, 0.271, 0.227, 0.14),
-    };
-    button::Style {
-        background: Some(Background::Color(bg)),
-        text_color: RED_DANGER,
-        border: Border {
-            color: Color::from_rgba(1.0, 0.271, 0.227, 0.40),
-            width: 1.0,
-            radius: 8.0.into(),
-        },
-        ..Default::default()
-    }
-}
-
-pub fn effect_card_style(
-    active: bool,
-    accent: Color,
-) -> impl Fn(&iced::Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let bg = if active {
-            with_alpha(accent, 0.16)
-        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-            BG_HOVER
-        } else {
-            BG_ELEVATED
-        };
-        let border_color = if active {
-            accent
-        } else if matches!(status, button::Status::Hovered) {
-            BORDER_STRONG
-        } else {
-            BORDER_SUBTLE
-        };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            text_color: TEXT_PRIMARY,
-            border: Border {
-                color: border_color,
-                width: if active { 1.5 } else { 1.0 },
-                radius: R_MD.into(),
-            },
-            ..Default::default()
-        }
-    }
-}
-
-pub fn input_style(accent: Color) -> impl Fn(&iced::Theme, text_input::Status) -> text_input::Style {
-    move |_, status| {
-        let border_color = match status {
-            text_input::Status::Focused => accent,
-            text_input::Status::Hovered => BORDER_STRONG,
-            _ => BORDER_SUBTLE,
-        };
-        text_input::Style {
-            background: Background::Color(BG_BASE),
-            border: Border {
-                color: border_color,
-                width: 1.0,
-                radius: 8.0.into(),
-            },
-            icon: TEXT_SECONDARY,
-            placeholder: TEXT_MUTED,
-            value: TEXT_PRIMARY,
-            selection: with_alpha(accent, 0.35),
-        }
-    }
-}
-
-pub fn slider_style(accent: Color) -> impl Fn(&iced::Theme, slider::Status) -> slider::Style {
-    move |_, status| {
-        let active = matches!(status, slider::Status::Hovered | slider::Status::Dragged);
-        slider::Style {
-            rail: slider::Rail {
-                backgrounds: (
-                    Background::Color(if active { accent_hover(accent) } else { accent }),
-                    Background::Color(BG_ELEVATED),
-                ),
-                width: 6.0,
-                border: Border {
-                    radius: 999.0.into(),
-                    ..Default::default()
-                },
-            },
-            handle: slider::Handle {
-                shape: slider::HandleShape::Circle {
-                    radius: if active { 9.0 } else { 8.0 },
-                },
-                background: Background::Color(Color::WHITE),
-                border_width: if active { 2.0 } else { 1.0 },
-                border_color: if active { accent } else { BORDER_STRONG },
-            },
-        }
-    }
-}
-
-pub fn toggler_style(accent: Color) -> impl Fn(&iced::Theme, toggler::Status) -> toggler::Style {
-    move |_, status| {
-        let is_toggled = matches!(
-            status,
-            toggler::Status::Active { is_toggled: true }
-                | toggler::Status::Hovered { is_toggled: true }
-        );
-        let hovered = matches!(status, toggler::Status::Hovered { .. });
-        toggler::Style {
-            background: if is_toggled {
-                if hovered { accent_hover(accent) } else { accent }
-            } else if hovered {
-                BG_HOVER
-            } else {
-                BG_ELEVATED
-            },
-            background_border_width: 1.0,
-            background_border_color: if is_toggled { accent } else { BORDER_STRONG },
-            foreground: if is_toggled { contrast_on(accent) } else { TEXT_PRIMARY },
-            foreground_border_width: 0.0,
-            foreground_border_color: Color::TRANSPARENT,
-        }
-    }
-}
-
-pub fn pick_list_style(_theme: &iced::Theme, status: pick_list::Status) -> pick_list::Style {
-    let border = match status {
-        pick_list::Status::Hovered | pick_list::Status::Opened => BORDER_STRONG,
-        _ => BORDER_SUBTLE,
-    };
-    pick_list::Style {
-        text_color: TEXT_PRIMARY,
-        placeholder_color: TEXT_MUTED,
-        handle_color: TEXT_SECONDARY,
-        background: Background::Color(BG_ELEVATED),
-        border: Border {
-            color: border,
-            width: 1.0,
-            radius: 8.0.into(),
-        },
-    }
+pub fn glow_shadow(accent: Hsla, blur: Pixels) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: with_alpha(accent, 0.28),
+        offset: point(px(0.0), px(4.0)),
+        blur_radius: blur,
+        spread_radius: px(-1.0),
+        inset: false,
+    }]
 }

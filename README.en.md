@@ -17,7 +17,7 @@
 
 ---
 
-**OpenMAD-Rust** completely replaces the official Madlions web configurator and the retired Python/web prototype with a **100% native Rust application** (`openmad-core` + `iced`-based `openmad-ui`). It boots instantly, uses minimal system resources, requires zero Electron/Chromium or Python runtime overhead, and supports **Linux (KDE Plasma Wayland, Hyprland, Sway/i3, X11)** and **Windows** out of the box.
+**OpenMAD-Rust** completely replaces the official Madlions web configurator and the retired Python/web prototype with a **100% native Rust application** (`openmad-core` + **GPUI**-based `openmad-ui`). It boots instantly, uses minimal system resources, requires zero Electron/Chromium or Python runtime overhead, and supports **Linux (KDE Plasma Wayland, Hyprland, Sway/i3, X11)** and **Windows** out of the box.
 
 > [!NOTE]
 > This project is a fork and full Rust rewrite inspired by the USB HID protocol reverse-engineering documented in [acciaw/OpenMAD](https://github.com/acciaw/OpenMAD).
@@ -70,7 +70,7 @@ The workspace is structured into two Cargo crates:
    - **Autostart (`settings.rs`)**: Registers OS sign-in launch with `--minimized` (`~/.config/autostart/openmad.desktop` on Linux; `HKCU\...\Run` on Windows).
 
 2. **`openmad-ui` (GPU-Accelerated GUI & System Tray)**
-   - Built with **`iced 0.13` (`iced::daemon`)**, the bundled `Inter` font, and non-blocking native file dialogs (`rfd`).
+   - Built with **`GPUI 0.3`** (wgpu/Vulkan on Linux, Direct3D 11 on Windows), bundled `Inter` & `Lucide` fonts, and non-blocking native file dialogs (`rfd`).
    - **Instant Bilingual UI (`PT` / `EN`)** switchable from the sidebar header.
    - **2D HSV Color Picker Canvas + Quick Swatches** updating hardware LEDs immediately on click or drag.
    - **Live Travel Oscilloscope & Visual Editors**: Real-time travel trace graph (0.00–3.50 mm), visual 4×4 **DKS** grid, 4-mode **SOCD/RS** selector, visual **Hold-Click (MT)** key picker, and live **Macro Recorder** with flash byte usage indicator.
@@ -183,7 +183,7 @@ openmad --help                  # show available CLI options
 
 ## Building from Source
 
-Linux build dependencies: `rust`/`cargo`, `hidapi`, `gtk3`, `libayatana-appindicator` (plus `dbus`, `libudev`, and GPU Vulkan/OpenGL drivers for `iced`).
+Linux build dependencies: `rust`/`cargo`, `hidapi`, `gtk3`, `libayatana-appindicator`, `libxkbcommon`, `wayland`, `libxcb`, `fontconfig`, `vulkan` (plus `dbus` and `libudev`).
 
 ```bash
 git clone https://github.com/muriloscolari/OpenMAD-Rust.git

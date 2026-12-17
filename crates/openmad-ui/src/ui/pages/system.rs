@@ -1,119 +1,110 @@
 //! System & Flash page: hardware diagnostics, report + volatile write probe, Flash commit, JSON backup/restore, and factory reset.
 
-use crate::app::{Message, OpenMadApp};
+use crate::app::OpenMadApp;
 use crate::theme::{
-    contrast_on, danger_button_style, elevated_card_style, input_style, primary_button_style,
-    secondary_button_style, type_scale, AMBER_WARN, FONT_MEDIUM, FONT_SEMIBOLD, GREEN_OK,
-    RED_DANGER, SP_MD, SP_SM, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    amber_warn, green_ok, text_muted, text_primary, text_secondary, type_scale,
 };
-use crate::ui::components::{badge, card, toggle_row};
-use crate::ui::icons::{icon, Icon};
-use iced::widget::{button, column, container, row, text, text_input, Column, Space};
-use iced::{Alignment, Color, Element, Length};
+use crate::ui::components::{
+    badge, card, danger_button, elevated_box, primary_button, secondary_button, toggle_row,
+};
+use crate::ui::icons::Icon;
+use gpui::{Context, Div, FontWeight, Hsla, div, prelude::*, px};
+use openmad_core::sampler::DeviceCommand;
 
 impl OpenMadApp {
-    pub fn view_system_page(&self, accent: Color) -> Element<'_, Message> {
+    pub fn view_system_page(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
         let l = self.lang;
 
-        let diag_grid = container(
-            row![
-                self.stat_cell(l.t("Placa", "Board"), self.snap.board.name.clone()),
-                self.stat_cell(
-                    "Product ID",
-                    format!("{:#06x}", self.snap.board.product_id),
-                ),
-                self.stat_cell(
-                    l.t("Matriz", "Geometry"),
-                    format!("{} × {}", self.snap.board.rows, self.snap.board.cols),
-                ),
-                self.stat_cell(
-                    l.t("Protocolo", "Protocol"),
-                    self.snap
-                        .protocol_version
-                        .map(|v| format!("v{v}"))
-                        .unwrap_or_else(|| "—".into()),
-                ),
-                self.stat_cell(
-                    "Firmware",
-                    self.snap
-                        .firmware_version
-                        .map(|v| format!("v{v}"))
-                        .unwrap_or_else(|| "—".into()),
-                ),
-            ]
-            .spacing(SP_MD)
-            .padding(12),
-        )
-        .width(Length::Fill)
-        .style(elevated_card_style);
+        let diag_grid = elevated_box()
+            .flex()
+            .items_center()
+            .gap(px(14.0))
+            .w_full()
+            .p(px(14.0))
+            .child(self.stat_cell(l.t("Placa", "Board"), self.snap.board.name.clone()))
+            .child(self.stat_cell("Product ID", format!("{:#06x}", self.snap.board.product_id)))
+            .child(self.stat_cell(
+                l.t("Matriz", "Geometry"),
+                format!("{} × {}", self.snap.board.rows, self.snap.board.cols),
+            ))
+            .child(self.stat_cell(
+                l.t("Protocolo", "Protocol"),
+                self.snap
+                    .protocol_version
+                    .map(|v| format!("v{v}"))
+                    .unwrap_or_else(|| "—".into()),
+            ))
+            .child(self.stat_cell(
+                "Firmware",
+                self.snap
+                    .firmware_version
+                    .map(|v| format!("v{v}"))
+                    .unwrap_or_else(|| "—".into()),
+            ));
 
-        let mut actions_row = row![
-            button(
-                row![
-                    icon(Icon::HardDrive, 14, contrast_on(accent)),
-                    text(l.t("Salvar na Flash", "Save to Flash"))
-                        .size(type_scale::BODY)
-                        .font(FONT_MEDIUM),
-                ]
-                .spacing(7)
-                .align_y(Alignment::Center),
+        let mut actions_row = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        primary_button(
+                            "sys-save-flash",
+                            l.t("Salvar na Flash", "Save to Flash"),
+                            Some(Icon::HardDrive),
+                            accent,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.request_commit_to_flash(cx))),
+                    )
+                    .child(
+                        secondary_button(
+                            "sys-export-bak",
+                            l.t("Exportar Backup", "Export Backup"),
+                            Some(Icon::Download),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.export_backup(cx))),
+                    )
+                    .child(
+                        secondary_button(
+                            "sys-restore-bak",
+                            l.t("Restaurar Backup", "Restore Backup"),
+                            Some(Icon::Upload),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.restore_backup(cx))),
+                    ),
+            );
+
+        let mut right_actions = div().flex().items_center().gap(px(8.0)).child(
+            secondary_button(
+                "sys-web-fw",
+                l.t("Firmware Web", "Web Firmware"),
+                Some(Icon::ExternalLink),
             )
-            .padding([8, 14])
-            .style(primary_button_style(accent))
-            .on_press(Message::RequestCommitToFlash),
-            button(
-                row![
-                    icon(Icon::Download, 14, TEXT_PRIMARY),
-                    text(l.t("Exportar Backup", "Export Backup")).size(type_scale::BODY),
-                ]
-                .spacing(7)
-                .align_y(Alignment::Center),
-            )
-            .padding([8, 14])
-            .style(secondary_button_style)
-            .on_press(Message::ExportBackup),
-            button(
-                row![
-                    icon(Icon::Upload, 14, TEXT_PRIMARY),
-                    text(l.t("Restaurar Backup", "Restore Backup")).size(type_scale::BODY),
-                ]
-                .spacing(7)
-                .align_y(Alignment::Center),
-            )
-            .padding([8, 14])
-            .style(secondary_button_style)
-            .on_press(Message::RestoreBackup),
-            Space::with_width(Length::Fill),
-            button(
-                row![
-                    icon(Icon::ExternalLink, 14, TEXT_SECONDARY),
-                    text(l.t("Firmware Web", "Web Firmware")).size(type_scale::BODY),
-                ]
-                .spacing(7)
-                .align_y(Alignment::Center),
-            )
-            .padding([8, 12])
-            .style(secondary_button_style)
-            .on_press(Message::OpenFirmwareUrl),
-        ]
-        .spacing(SP_SM)
-        .align_y(Alignment::Center);
+            .on_click(|_, _, _| {
+                let _ = open::that("https://hub.fgg.com.cn/");
+            }),
+        );
 
         if !self.snap.board.verified && !self.snap.read_only {
-            actions_row = actions_row.push(
-                button(
-                    row![
-                        icon(Icon::AlertTriangle, 14, AMBER_WARN),
-                        text(l.t("Re-bloquear Escrita", "Lock Read-Only")).size(type_scale::BODY),
-                    ]
-                    .spacing(6)
-                    .align_y(Alignment::Center),
+            right_actions = right_actions.child(
+                secondary_button(
+                    "sys-lock-board",
+                    l.t("Re-bloquear Escrita", "Lock Read-Only"),
+                    Some(Icon::AlertTriangle),
                 )
-                .padding([8, 12])
-                .style(secondary_button_style)
-                .on_press(Message::LockBoard),
+                .on_click(cx.listener(|this, _, _, _| {
+                    this.sampler
+                        .send(DeviceCommand::LockBoard(this.snap.board.product_id));
+                })),
             );
         }
+        actions_row = actions_row.child(right_actions);
 
         let info_card = card(
             l.t("Diagnóstico, Backup e Memória Flash", "Diagnostics, Backup & Flash"),
@@ -124,48 +115,70 @@ impl OpenMadApp {
                 )
                 .to_string(),
             ),
-            Some(badge(
-                if self.snap.board.verified {
-                    l.t("Placa Verificada", "Verified Board")
-                } else {
-                    l.t("Placa Não Verificada", "Unverified Board")
-                },
-                if self.snap.board.verified { GREEN_OK } else { AMBER_WARN },
-            )),
-            column![diag_grid, actions_row].spacing(SP_MD).into(),
+            Some(
+                badge(
+                    if self.snap.board.verified {
+                        l.t("Placa Verificada", "Verified Board")
+                    } else {
+                        l.t("Placa Não Verificada", "Unverified Board")
+                    },
+                    if self.snap.board.verified {
+                        green_ok()
+                    } else {
+                        amber_warn()
+                    },
+                )
+                .into_any_element(),
+            ),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .w_full()
+                .child(diag_grid)
+                .child(actions_row)
+                .into_any_element(),
         );
 
-        let mut iface_list = Column::new().spacing(4);
+        let mut iface_list = elevated_box()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .w_full()
+            .p(px(12.0));
         if self.snap.hid_interfaces.is_empty() {
-            iface_list = iface_list.push(
-                text(l.t(
-                    "Nenhuma interface HID 0x373B detectada no momento.",
-                    "No 0x373B HID interfaces currently detected.",
-                ))
-                .size(type_scale::CAPTION + 1)
-                .color(TEXT_MUTED),
+            iface_list = iface_list.child(
+                div()
+                    .text_size(px(type_scale::CAPTION + 0.5))
+                    .text_color(text_muted())
+                    .child(l.t(
+                        "Nenhuma interface HID 0x373B detectada no momento.",
+                        "No 0x373B HID interfaces currently detected.",
+                    )),
             );
         } else {
             for iface in &self.snap.hid_interfaces {
-                iface_list = iface_list.push(
-                    text(format!(
-                        "PID {:#06x} · IF#{} · usage {:#06x}:{:#04x} · {}",
-                        iface.product_id,
-                        iface.interface_number,
-                        iface.usage_page,
-                        iface.usage,
-                        if iface.product_string.is_empty() {
-                            "—"
-                        } else {
-                            &iface.product_string
-                        }
-                    ))
-                    .size(type_scale::CAPTION)
-                    .color(TEXT_SECONDARY),
+                iface_list = iface_list.child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(text_secondary())
+                        .child(format!(
+                            "PID {:#06x} · IF#{} · usage {:#06x}:{:#04x} · {}",
+                            iface.product_id,
+                            iface.interface_number,
+                            iface.usage_page,
+                            iface.usage,
+                            if iface.product_string.is_empty() {
+                                "—"
+                            } else {
+                                &iface.product_string
+                            }
+                        )),
                 );
             }
         }
 
+        let app_wp = cx.entity().clone();
         let diag_card = card(
             l.t("Relatório de Suporte de Placa", "Board Support & Diagnostic Report"),
             Some(
@@ -176,28 +189,30 @@ impl OpenMadApp {
                 .to_string(),
             ),
             Some(
-                button(
-                    row![
-                        icon(Icon::ExternalLink, 14, contrast_on(accent)),
-                        text(if self.diag_running {
-                            l.t("Gerando Relatório…", "Generating Report…")
-                        } else {
-                            l.t("Gerar Relatório de Placa", "Generate Board Report")
-                        })
-                        .size(type_scale::BODY)
-                        .font(FONT_MEDIUM),
-                    ]
-                    .spacing(7)
-                    .align_y(Alignment::Center),
+                primary_button(
+                    "run-diag",
+                    if self.diag_running {
+                        l.t("Gerando Relatório…", "Generating Report…")
+                    } else {
+                        l.t("Gerar Relatório de Placa", "Generate Board Report")
+                    },
+                    Some(Icon::ExternalLink),
+                    accent,
                 )
-                .padding([7, 14])
-                .style(primary_button_style(accent))
-                .on_press(Message::RunDiagnostic)
-                .into(),
+                .on_click(cx.listener(|this, _, _, cx| this.run_diagnostic(cx)))
+                .into_any_element(),
             ),
-            column![
-                toggle_row(
-                    l.t("Incluir teste seguro de escrita (Write Probe em RAM)", "Include volatile write probe (RAM only)"),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .w_full()
+                .child(toggle_row(
+                    "diag-wp",
+                    l.t(
+                        "Incluir teste seguro de escrita (Write Probe em RAM)",
+                        "Include volatile write probe (RAM only)",
+                    ),
                     Some(
                         l.t(
                             "Escreve 1 valor de atuação na tecla 0 em RAM (FlashOp::Normal), confere a leitura e restaura o valor original.",
@@ -207,14 +222,15 @@ impl OpenMadApp {
                     ),
                     self.diag_write_probe,
                     accent,
-                    Message::DiagWriteProbeToggled,
-                ),
-                container(iface_list.padding(10))
-                    .width(Length::Fill)
-                    .style(elevated_card_style),
-            ]
-            .spacing(SP_SM)
-            .into(),
+                    move |v, _, cx| {
+                        app_wp.update(cx, |this, cx| {
+                            this.diag_write_probe = v;
+                            cx.notify();
+                        });
+                    },
+                ))
+                .child(iface_list)
+                .into_any_element(),
         );
 
         let danger_card = card(
@@ -230,57 +246,64 @@ impl OpenMadApp {
                 .to_string(),
             ),
             None,
-            row![
-                text_input(l.t("Digite RESET", "Type RESET"), &self.factory_confirm)
-                    .on_input(Message::FactoryResetInputChanged)
-                    .width(Length::Fixed(180.0))
-                    .style(input_style(RED_DANGER)),
-                button(
-                    row![
-                        icon(Icon::AlertTriangle, 14, RED_DANGER),
-                        text("Factory Reset").size(type_scale::BODY).font(FONT_MEDIUM),
-                    ]
-                    .spacing(7)
-                    .align_y(Alignment::Center),
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .w_full()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(div().w(px(180.0)).child(self.input_factory_confirm.clone()))
+                        .child(
+                            danger_button("factory-reset", "Factory Reset", Some(Icon::AlertTriangle))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.confirm_factory_reset(cx);
+                                })),
+                        ),
                 )
-                .padding([8, 14])
-                .style(danger_button_style)
-                .on_press(Message::ConfirmFactoryReset),
-                Space::with_width(Length::Fill),
-                button(
-                    row![
-                        icon(Icon::RotateCcw, 14, RED_DANGER),
-                        text(l.t("Resetar Keymap (EEPROM)", "Reset Keymap (EEPROM)")).size(type_scale::BODY),
-                    ]
-                    .spacing(7)
-                    .align_y(Alignment::Center),
+                .child(
+                    danger_button(
+                        "reset-keymap",
+                        l.t("Resetar Keymap (EEPROM)", "Reset Keymap (EEPROM)"),
+                        Some(Icon::RotateCcw),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.request_reset_keymap(cx))),
                 )
-                .padding([8, 14])
-                .style(danger_button_style)
-                .on_press(Message::RequestResetKeymap),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center)
-            .into(),
+                .into_any_element(),
         );
 
-        column![info_card, diag_card, danger_card]
-            .spacing(SP_MD)
-            .into()
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .w_full()
+            .child(info_card)
+            .child(diag_card)
+            .child(danger_card)
     }
 
-    fn stat_cell<'a>(&self, label: &'a str, val: impl Into<String>) -> Element<'a, Message> {
-        column![
-            text(label)
-                .size(type_scale::CAPTION)
-                .color(TEXT_MUTED),
-            text(val.into())
-                .size(type_scale::BODY)
-                .font(FONT_SEMIBOLD)
-                .color(TEXT_PRIMARY),
-        ]
-        .spacing(2)
-        .width(Length::Fill)
-        .into()
+    fn stat_cell(&self, label: &'static str, val: String) -> Div {
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap(px(3.0))
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(text_muted())
+                    .child(label),
+            )
+            .child(
+                div()
+                    .text_size(px(type_scale::BODY))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(text_primary())
+                    .child(val),
+            )
     }
 }

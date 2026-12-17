@@ -1,8 +1,7 @@
-//! Lucide icon font helpers.
+//! Lucide icon font rendering helpers for GPUI.
 
-use crate::theme::FONT_LUCIDE;
-use iced::widget::text;
-use iced::Color;
+use crate::theme::font_lucide;
+use gpui::{Div, Hsla, ParentElement, Styled, div, px};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
@@ -87,8 +86,17 @@ impl Icon {
     }
 }
 
-pub fn icon<'a>(ic: Icon, size: u16, color: Color) -> iced::widget::Text<'a> {
+pub fn icon(ic: Icon, size: f32, color: Hsla) -> Div {
     let mut buf = [0u8; 4];
     let s = ic.codepoint().encode_utf8(&mut buf).to_string();
-    text(s).font(FONT_LUCIDE).size(size).color(color)
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .font_family(font_lucide())
+        .text_size(px(size))
+        .line_height(px(size))
+        .text_color(color)
+        .child(s)
 }

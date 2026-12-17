@@ -1,15 +1,27 @@
-//! Interactive 2D HSV (Saturation x Value + Hue bar) color picker widget.
+//! Interactive high-resolution 2D HSV (Saturation x Value + Hue bar) color picker in GPUI.
 
-use crate::theme::{BORDER_STRONG, BORDER_SUBTLE};
-use iced::mouse;
-use iced::widget::canvas::{self, Canvas, Frame, Geometry, Path, Stroke};
-use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
+use crate::theme::{border_strong, border_subtle, rgb8};
+use gpui::{
+    BorderStyle, Bounds, Corners, DispatchPhase, Edges, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Point, Styled, canvas, div, hsla,
+    linear_color_stop, linear_gradient, point, px, quad, size,
+};
+use std::cell::Cell;
+use std::rc::Rc;
 
-const SV_W: f32 = 170.0;
+const SV_W: f32 = 186.0;
 const GAP: f32 = 12.0;
 const HUE_W: f32 = 22.0;
-const PICKER_H: f32 = 136.0;
+const PICKER_H: f32 = 144.0;
 const TOTAL_W: f32 = SV_W + GAP + HUE_W;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorDragTarget {
+    Sv,
+    Hue,
+}
+
+pub type ColorDragState = Rc<Cell<Option<ColorDragTarget>>>;
 
 pub fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
     let rf = r as f32 / 255.0;
@@ -63,214 +75,215 @@ pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> (u8, u8, u8) {
     )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DragTarget {
-    Sv,
-    Hue,
-}
-
-#[derive(Default)]
-pub struct ColorPickerState {
-    dragging: Option<DragTarget>,
-}
-
-pub struct ColorPickerCanvas {
-    pub hue: f32,
-    pub sat: f32,
-    pub val: f32,
-}
-
-impl ColorPickerCanvas {
-    pub fn view<'a, M: 'a>(
-        self,
-        on_change: impl Fn(f32, f32, f32) -> M + 'a,
-    ) -> Element<'a, M> {
-        Canvas::new(ColorPickerProgram {
-            hue: self.hue,
-            sat: self.sat,
-            val: self.val,
-            on_change: Box::new(on_change),
-        })
-        .width(Length::Fixed(TOTAL_W))
-        .height(Length::Fixed(PICKER_H))
-        .into()
-    }
-}
-
-struct ColorPickerProgram<'a, M> {
+pub fn render_color_picker<F>(
     hue: f32,
     sat: f32,
     val: f32,
-    on_change: Box<dyn Fn(f32, f32, f32) -> M + 'a>,
-}
+    drag_state: ColorDragState,
+    on_change: F,
+) -> gpui::Div
+where
+    F: Fn(f32, f32, f32, &mut gpui::Window, &mut gpui::App) + 'static + Clone,
+{
+    let drag_down = Rc::clone(&drag_state);
+    let drag_move = Rc::clone(&drag_state);
+    let drag_up = Rc::clone(&drag_state);
+    let on_down = on_change.clone();
+    let on_move = on_change;
 
-impl<'a, M> ColorPickerProgram<'a, M> {
-    fn sv_rect() -> Rectangle {
-        Rectangle::new(Point::ORIGIN, Size::new(SV_W, PICKER_H))
-    }
+    let picker = canvas(
+        move |_bounds, _window, _cx| {},
+        move |bounds, _, window, _cx| {
+            let ox = bounds.origin.x;
+            let oy = bounds.origin.y;
+            let sv_bounds = Bounds::new(point(ox, oy), size(px(SV_W), px(PICKER_H)));
+            let hue_bounds = Bounds::new(point(ox + px(SV_W + GAP), oy), size(px(HUE_W), px(PICKER_H)));
 
-    fn hue_rect() -> Rectangle {
-        Rectangle::new(Point::new(SV_W + GAP, 0.0), Size::new(HUE_W, PICKER_H))
-    }
-
-    fn sv_from_pos(&self, pos: Point) -> (f32, f32, f32) {
-        let s = (pos.x / SV_W).clamp(0.0, 1.0);
-        let v = (1.0 - (pos.y / PICKER_H)).clamp(0.0, 1.0);
-        (self.hue, s, v)
-    }
-
-    fn hue_from_pos(&self, pos: Point) -> (f32, f32, f32) {
-        let h = ((pos.y / PICKER_H).clamp(0.0, 1.0)) * 359.9;
-        (h, self.sat, self.val)
-    }
-}
-
-impl<'a, M> canvas::Program<M> for ColorPickerProgram<'a, M> {
-    type State = ColorPickerState;
-
-    fn update(
-        &self,
-        state: &mut Self::State,
-        event: canvas::Event,
-        bounds: Rectangle,
-        cursor: mouse::Cursor,
-    ) -> (iced::event::Status, Option<M>) {
-        match event {
-            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                if let Some(pos) = cursor.position_in(bounds) {
-                    if Self::sv_rect().contains(pos) {
-                        state.dragging = Some(DragTarget::Sv);
-                        let (h, s, v) = self.sv_from_pos(pos);
-                        return (iced::event::Status::Captured, Some((self.on_change)(h, s, v)));
-                    }
-                    if Self::hue_rect().contains(pos) {
-                        state.dragging = Some(DragTarget::Hue);
-                        let (h, s, v) = self.hue_from_pos(pos);
-                        return (iced::event::Status::Captured, Some((self.on_change)(h, s, v)));
-                    }
-                }
-                (iced::event::Status::Ignored, None)
-            }
-            canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
-                if let Some(target) = state.dragging {
-                    if let Some(pos) = cursor.position_from(bounds.position()) {
-                        let (h, s, v) = match target {
-                            DragTarget::Sv => self.sv_from_pos(pos),
-                            DragTarget::Hue => self.hue_from_pos(pos),
-                        };
-                        return (iced::event::Status::Captured, Some((self.on_change)(h, s, v)));
-                    }
-                }
-                (iced::event::Status::Ignored, None)
-            }
-            canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                if state.dragging.take().is_some() {
-                    return (iced::event::Status::Captured, None);
-                }
-                (iced::event::Status::Ignored, None)
-            }
-            _ => (iced::event::Status::Ignored, None),
-        }
-    }
-
-    fn draw(
-        &self,
-        _state: &Self::State,
-        renderer: &Renderer,
-        _theme: &Theme,
-        bounds: Rectangle,
-        _cursor: mouse::Cursor,
-    ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
-
-        // 1. 2D Saturation x Value square
-        let cols = 34usize;
-        let rows = 28usize;
-        let cw = SV_W / cols as f32;
-        let ch = PICKER_H / rows as f32;
-        for iy in 0..rows {
-            let v = 1.0 - (iy as f32 + 0.5) / rows as f32;
-            for ix in 0..cols {
-                let s = (ix as f32 + 0.5) / cols as f32;
-                let (r, g, b) = hsv_to_rgb(self.hue, s, v);
-                frame.fill_rectangle(
-                    Point::new(ix as f32 * cw, iy as f32 * ch),
-                    Size::new(cw + 0.7, ch + 0.7),
-                    Color::from_rgb8(r, g, b),
-                );
-            }
-        }
-
-        let sv_border = Path::rounded_rectangle(Point::ORIGIN, Size::new(SV_W, PICKER_H), 8.0.into());
-        frame.stroke(
-            &sv_border,
-            Stroke::default().with_color(BORDER_STRONG).with_width(1.2),
-        );
-
-        // SV selector circle
-        let sel_x = (self.sat.clamp(0.0, 1.0) * SV_W).clamp(5.0, SV_W - 5.0);
-        let sel_y = ((1.0 - self.val.clamp(0.0, 1.0)) * PICKER_H).clamp(5.0, PICKER_H - 5.0);
-        let outer = Path::circle(Point::new(sel_x, sel_y), 6.0);
-        frame.stroke(
-            &outer,
-            Stroke::default().with_color(Color::BLACK).with_width(2.5),
-        );
-        frame.stroke(
-            &outer,
-            Stroke::default().with_color(Color::WHITE).with_width(1.5),
-        );
-
-        // 2. Vertical Rainbow Hue bar
-        let hue_steps = 60usize;
-        let hh = PICKER_H / hue_steps as f32;
-        let hx = SV_W + GAP;
-        for i in 0..hue_steps {
-            let h = (i as f32 + 0.5) / hue_steps as f32 * 360.0;
-            let (r, g, b) = hsv_to_rgb(h, 1.0, 1.0);
-            frame.fill_rectangle(
-                Point::new(hx, i as f32 * hh),
-                Size::new(HUE_W, hh + 0.7),
-                Color::from_rgb8(r, g, b),
+            // 1. Smooth GPU-interpolated SV plane using vertical value gradient strips per hue/sat
+            // Layer A: Horizontal White -> Pure Hue linear gradient
+            let (hr, hg, hb) = hsv_to_rgb(hue, 1.0, 1.0);
+            let pure_hue = rgb8(hr, hg, hb);
+            let sv_horiz = linear_gradient(
+                90.0,
+                linear_color_stop(hsla(0.0, 0.0, 1.0, 1.0), 0.0),
+                linear_color_stop(pure_hue, 1.0),
             );
-        }
+            window.paint_quad(quad(
+                sv_bounds,
+                Corners::all(px(10.0)),
+                sv_horiz,
+                Edges::all(px(0.0)),
+                hsla(0.0, 0.0, 0.0, 0.0),
+                BorderStyle::Solid,
+            ));
 
-        let hue_border =
-            Path::rounded_rectangle(Point::new(hx, 0.0), Size::new(HUE_W, PICKER_H), 6.0.into());
-        frame.stroke(
-            &hue_border,
-            Stroke::default().with_color(BORDER_SUBTLE).with_width(1.2),
-        );
+            // Layer B: Vertical Transparent -> Black gradient overlay (exact HSV value ramp)
+            let sv_vert = linear_gradient(
+                180.0,
+                linear_color_stop(hsla(0.0, 0.0, 0.0, 0.0), 0.0),
+                linear_color_stop(hsla(0.0, 0.0, 0.0, 1.0), 1.0),
+            );
+            window.paint_quad(quad(
+                sv_bounds,
+                Corners::all(px(10.0)),
+                sv_vert,
+                Edges::all(px(1.2)),
+                border_strong(),
+                BorderStyle::Solid,
+            ));
 
-        // Hue thumb indicator
-        let hy = ((self.hue.rem_euclid(360.0) / 360.0) * PICKER_H).clamp(3.0, PICKER_H - 3.0);
-        let thumb = Path::rounded_rectangle(
-            Point::new(hx - 1.5, hy - 3.0),
-            Size::new(HUE_W + 3.0, 6.0),
-            3.0.into(),
-        );
-        frame.fill(&thumb, Color::WHITE);
-        frame.stroke(
-            &thumb,
-            Stroke::default().with_color(Color::BLACK).with_width(1.0),
-        );
+            // SV selector ring
+            let sel_x = ox + px((sat.clamp(0.0, 1.0) * SV_W).clamp(6.0, SV_W - 6.0));
+            let sel_y = oy + px(((1.0 - val.clamp(0.0, 1.0)) * PICKER_H).clamp(6.0, PICKER_H - 6.0));
+            let (cr, cg, cb) = hsv_to_rgb(hue, sat, val);
+            // Outer dark halo
+            window.paint_quad(quad(
+                Bounds::new(point(sel_x - px(8.0), sel_y - px(8.0)), size(px(16.0), px(16.0))),
+                Corners::all(px(8.0)),
+                hsla(0.0, 0.0, 0.0, 0.55),
+                Edges::all(px(0.0)),
+                hsla(0.0, 0.0, 0.0, 0.0),
+                BorderStyle::Solid,
+            ));
+            // Inner crisp white ring with active color core
+            window.paint_quad(quad(
+                Bounds::new(point(sel_x - px(6.5), sel_y - px(6.5)), size(px(13.0), px(13.0))),
+                Corners::all(px(6.5)),
+                rgb8(cr, cg, cb),
+                Edges::all(px(2.0)),
+                hsla(0.0, 0.0, 1.0, 1.0),
+                BorderStyle::Solid,
+            ));
 
-        vec![frame.into_geometry()]
-    }
-
-    fn mouse_interaction(
-        &self,
-        state: &Self::State,
-        bounds: Rectangle,
-        cursor: mouse::Cursor,
-    ) -> mouse::Interaction {
-        if state.dragging.is_some() {
-            return mouse::Interaction::Crosshair;
-        }
-        if let Some(pos) = cursor.position_in(bounds) {
-            if Self::sv_rect().contains(pos) || Self::hue_rect().contains(pos) {
-                return mouse::Interaction::Pointer;
+            // 2. Smooth vertical Rainbow Hue bar (6 smooth GPU gradient segments)
+            let stops: [(f32, (u8, u8, u8)); 7] = [
+                (0.0, (255, 0, 0)),
+                (1.0 / 6.0, (255, 255, 0)),
+                (2.0 / 6.0, (0, 255, 0)),
+                (3.0 / 6.0, (0, 255, 255)),
+                (4.0 / 6.0, (0, 0, 255)),
+                (5.0 / 6.0, (255, 0, 255)),
+                (1.0, (255, 0, 0)),
+            ];
+            let seg_h = PICKER_H / 6.0;
+            for i in 0..6 {
+                let (r0, g0, b0) = stops[i].1;
+                let (r1, g1, b1) = stops[i + 1].1;
+                let y0 = oy + px(i as f32 * seg_h);
+                let corners = if i == 0 {
+                    Corners {
+                        top_left: px(7.0),
+                        top_right: px(7.0),
+                        bottom_right: px(0.0),
+                        bottom_left: px(0.0),
+                    }
+                } else if i == 5 {
+                    Corners {
+                        top_left: px(0.0),
+                        top_right: px(0.0),
+                        bottom_right: px(7.0),
+                        bottom_left: px(7.0),
+                    }
+                } else {
+                    Corners::all(px(0.0))
+                };
+                let grad = linear_gradient(
+                    180.0,
+                    linear_color_stop(rgb8(r0, g0, b0), 0.0),
+                    linear_color_stop(rgb8(r1, g1, b1), 1.0),
+                );
+                window.paint_quad(quad(
+                    Bounds::new(
+                        point(hue_bounds.origin.x, y0),
+                        size(px(HUE_W), px(seg_h + 0.6)),
+                    ),
+                    corners,
+                    grad,
+                    Edges::all(px(0.0)),
+                    hsla(0.0, 0.0, 0.0, 0.0),
+                    BorderStyle::Solid,
+                ));
             }
-        }
-        mouse::Interaction::default()
-    }
+
+            // Hue bar outer border
+            window.paint_quad(quad(
+                hue_bounds,
+                Corners::all(px(7.0)),
+                hsla(0.0, 0.0, 0.0, 0.0),
+                Edges::all(px(1.0)),
+                border_subtle(),
+                BorderStyle::Solid,
+            ));
+
+            // Hue thumb pill
+            let hy = oy + px(((hue.rem_euclid(360.0) / 360.0) * PICKER_H).clamp(4.0, PICKER_H - 4.0));
+            window.paint_quad(quad(
+                Bounds::new(
+                    point(hue_bounds.origin.x - px(2.0), hy - px(3.5)),
+                    size(px(HUE_W + 4.0), px(7.0)),
+                ),
+                Corners::all(px(4.0)),
+                hsla(0.0, 0.0, 1.0, 0.96),
+                Edges::all(px(1.2)),
+                hsla(0.0, 0.0, 0.0, 0.65),
+                BorderStyle::Solid,
+            ));
+
+            // Interaction helpers
+            let sv_from_pos = move |pos: Point<gpui::Pixels>| -> (f32, f32, f32) {
+                let s = (f32::from(pos.x - sv_bounds.origin.x) / SV_W).clamp(0.0, 1.0);
+                let v = (1.0 - (f32::from(pos.y - sv_bounds.origin.y) / PICKER_H)).clamp(0.0, 1.0);
+                (hue, s, v)
+            };
+            let hue_from_pos = move |pos: Point<gpui::Pixels>| -> (f32, f32, f32) {
+                let h = ((f32::from(pos.y - hue_bounds.origin.y) / PICKER_H).clamp(0.0, 1.0)) * 359.9;
+                (h, sat, val)
+            };
+
+            let dd = Rc::clone(&drag_down);
+            let od = on_down.clone();
+            window.on_mouse_event(move |ev: &MouseDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble && ev.button == MouseButton::Left {
+                    if sv_bounds.contains(&ev.position) {
+                        dd.set(Some(ColorDragTarget::Sv));
+                        let (h, s, v) = sv_from_pos(ev.position);
+                        od(h, s, v, window, cx);
+                    } else if hue_bounds.contains(&ev.position) {
+                        dd.set(Some(ColorDragTarget::Hue));
+                        let (h, s, v) = hue_from_pos(ev.position);
+                        od(h, s, v, window, cx);
+                    }
+                }
+            });
+
+            let dm = Rc::clone(&drag_move);
+            let om = on_move.clone();
+            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble {
+                    if let Some(target) = dm.get() {
+                        if ev.pressed_button == Some(MouseButton::Left) {
+                            let (h, s, v) = match target {
+                                ColorDragTarget::Sv => sv_from_pos(ev.position),
+                                ColorDragTarget::Hue => hue_from_pos(ev.position),
+                            };
+                            om(h, s, v, window, cx);
+                        } else {
+                            dm.set(None);
+                        }
+                    }
+                }
+            });
+
+            let du = Rc::clone(&drag_up);
+            window.on_mouse_event(move |_ev: &MouseUpEvent, phase, _window, _cx| {
+                if phase == DispatchPhase::Bubble && du.get().is_some() {
+                    du.set(None);
+                }
+            });
+        },
+    )
+    .w(px(TOTAL_W))
+    .h(px(PICKER_H));
+
+    div().cursor_pointer().child(picker)
 }

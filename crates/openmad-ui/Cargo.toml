@@ -10,7 +10,8 @@ path = "src/main.rs"
 
 [dependencies]
 openmad-core = { path = "../openmad-core" }
-iced = { version = "0.13", features = ["canvas", "tokio", "image", "advanced"] }
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
 rfd = "0.15"
 tray-icon = { version = "0.19", default-features = false }
 image = "0.25"
@@ -18,4 +19,5 @@ open = "5"
 serde_json = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
 gtk = "0.18"

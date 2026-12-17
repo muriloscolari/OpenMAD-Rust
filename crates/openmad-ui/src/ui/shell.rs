@@ -1,119 +1,169 @@
 //! Application shell: sidebar navigation, top header with profile selector & unified Save,
-//! collapsible keyboard view, confirmation & diagnostic modals, and floating overlay menus / toasts.
+//! collapsible 3D keyboard stage, floating popovers, confirmation & diagnostic modals, and toasts.
 
-use crate::app::{KeyZone, Message, NavSection, OpenMadApp, PerfSubTab};
+use crate::app::{ActivePopover, ConfirmDialog, KeyZone, NavSection, OpenMadApp, PerfSubTab};
 use crate::theme::{
-    card_style, confirm_button_style, contrast_on, danger_button_style, elevated_card_style,
-    ghost_button_style, header_style, input_style, nav_button_style, pick_list_style,
-    primary_button_style, secondary_button_style, sidebar_style, toast_style, type_scale,
-    warn_banner_style, with_alpha, AMBER_WARN, BG_BASE, BORDER_SUBTLE, FONT_MEDIUM, FONT_SEMIBOLD,
-    GREEN_OK, RED_DANGER, SP_LG, SP_MD, SP_SM, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    amber_warn, bg_base, bg_elevated, bg_header, bg_hover, bg_sidebar, border_glass_top,
+    border_strong, border_subtle, card_background, card_shadow, contrast_on, font_inter,
+    glow_shadow, green_ok, popover_shadow, red_danger, text_muted, text_primary, text_secondary,
+    type_scale, with_alpha, R_LG, R_MD, R_SM,
 };
-use crate::ui::components::{badge, empty_state};
+use crate::ui::components::{
+    badge, compact_chip_button, danger_button, dropdown_trigger, elevated_box, empty_state,
+    icon_button, primary_button, secondary_button,
+};
 use crate::ui::icons::{icon, Icon};
-use crate::widgets::keyboard::{BoardViewMode, KeyboardCanvas};
-use iced::widget::{
-    button, column, container, mouse_area, pick_list, row, scrollable, stack, text, text_input,
-    Column, Row, Space,
+use crate::widgets::keyboard::{render_keyboard, BoardViewMode, KeyboardRenderData};
+use gpui::{
+    AnyElement, Context, Div, FontWeight, Hsla, MouseButton, SharedString, Window, div, hsla,
+    prelude::*, px, rgba,
 };
-use iced::{Alignment, Color, Element, Length};
 use openmad_core::diagnostics::DiagnosticOutput;
 use openmad_core::protocol::KNOWN_PROTOCOL_VERSION;
 use openmad_core::updater::APP_VERSION;
 
 impl OpenMadApp {
-    pub fn view_shell(&self) -> Element<'_, Message> {
+    pub fn view_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let accent = self.accent();
-        let sidebar = self.view_sidebar(accent);
-        let header = self.view_header(accent);
-        let body = self.view_body(accent);
+        let sidebar = self.view_sidebar(accent, cx);
+        let header = self.view_header(accent, cx);
+        let body = self.view_body(accent, window, cx);
 
-        let main_col = column![header, body]
-            .width(Length::Fill)
-            .height(Length::Fill);
+        let mut root = div()
+            .track_focus(&self.root_focus)
+            .on_key_down(cx.listener(Self::on_root_key_down))
+            .on_key_up(cx.listener(Self::on_root_key_up))
+            .relative()
+            .flex()
+            .size_full()
+            .bg(bg_base())
+            .text_color(text_primary())
+            .font_family(font_inter())
+            .child(sidebar)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h_full()
+                    .child(header)
+                    .child(body),
+            );
 
-        let base = container(
-            row![sidebar, main_col]
-                .width(Length::Fill)
-                .height(Length::Fill),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(|_| iced::widget::container::Style {
-            background: Some(iced::Background::Color(BG_BASE)),
-            ..Default::default()
-        });
+        // Floating popovers with click-outside backdrop
+        if let Some(pop) = self.active_popover {
+            let backdrop = div()
+                .id("popover-backdrop")
+                .absolute()
+                .inset_0()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.active_popover = None;
+                        cx.notify();
+                    }),
+                );
+            root = root.child(backdrop);
 
-        let mut layers: Vec<Element<'_, Message>> = vec![base.into()];
-
-        if self.profile_menu_open || self.save_menu_open {
-            let backdrop = mouse_area(
-                Space::with_width(Length::Fill).height(Length::Fill),
-            )
-            .on_press(Message::CloseMenus);
-            layers.push(backdrop.into());
+            match pop {
+                ActivePopover::ProfileSelect => {
+                    root = root.child(self.view_profile_select_popover(accent, cx));
+                }
+                ActivePopover::ProfileActions => {
+                    root = root.child(self.view_profile_actions_popover(accent, cx));
+                }
+                ActivePopover::SaveMenu => {
+                    root = root.child(self.view_save_menu_popover(accent, cx));
+                }
+                ActivePopover::BoxMode => {
+                    root = root.child(self.view_box_mode_popover(accent, cx));
+                }
+                ActivePopover::MacroKind => {
+                    root = root.child(self.view_macro_kind_popover(accent, cx));
+                }
+                ActivePopover::DefaultProfile => {
+                    root = root.child(self.view_default_profile_popover(accent, cx));
+                }
+                ActivePopover::Language => {
+                    root = root.child(self.view_language_popover(accent, cx));
+                }
+            }
         }
 
-        if self.profile_menu_open {
-            layers.push(self.view_profile_menu(accent));
+        if let Some(dlg) = self.confirm_dialog.clone() {
+            root = root.child(self.view_confirm_modal(&dlg, accent, cx));
         }
 
-        if self.save_menu_open {
-            layers.push(self.view_save_menu(accent));
-        }
-
-        if let Some(ref dlg) = self.confirm_dialog {
-            layers.push(self.view_confirm_modal(dlg, accent));
-        }
-
-        if let Some(ref diag) = self.diag_output {
-            layers.push(self.view_diag_modal(diag, accent));
+        if let Some(diag) = self.diag_output.clone() {
+            root = root.child(self.view_diag_modal(&diag, accent, cx));
         }
 
         if let Some((ref msg, is_err, _)) = self.toast {
-            layers.push(self.view_toast_overlay(msg, is_err));
+            root = root.child(self.view_toast_overlay(msg.clone(), is_err, cx));
         }
 
-        stack(layers).into()
+        root
     }
 
-    fn view_sidebar(&self, accent: Color) -> Element<'_, Message> {
+    fn view_sidebar(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
         let l = self.lang;
 
-        let brand = row![
-            container(icon(Icon::Keyboard, 16, accent))
-                .padding(8)
-                .style(move |_| iced::widget::container::Style {
-                    background: Some(iced::Background::Color(with_alpha(accent, 0.14))),
-                    border: iced::Border {
-                        color: with_alpha(accent, 0.35),
-                        width: 1.0,
-                        radius: 9.0.into(),
-                    },
-                    ..Default::default()
-                }),
-            column![
-                text("OpenMAD")
-                    .size(16)
-                    .font(FONT_SEMIBOLD)
-                    .color(TEXT_PRIMARY),
-                text(format!("v{APP_VERSION}"))
-                    .size(type_scale::CAPTION)
-                    .color(TEXT_MUTED),
-            ]
-            .spacing(1),
-            Space::with_width(Length::Fill),
-            button(
-                text(if l.is_pt() { "PT" } else { "EN" })
-                    .size(type_scale::CAPTION)
-                    .font(FONT_MEDIUM),
+        let brand = div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(34.0))
+                    .h(px(34.0))
+                    .rounded(px(10.0))
+                    .bg(with_alpha(accent, 0.14))
+                    .border_1()
+                    .border_color(with_alpha(accent, 0.36))
+                    .shadow(glow_shadow(accent, px(12.0)))
+                    .child(icon(Icon::Keyboard, 16.0, accent)),
             )
-            .padding([4, 8])
-            .style(secondary_button_style)
-            .on_press(Message::ToggleLanguage),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .child(
+                        div()
+                            .text_size(px(15.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(text_primary())
+                            .child("OpenMAD"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(text_muted())
+                            .child(format!("v{APP_VERSION}")),
+                    ),
+            )
+            .child(
+                div()
+                    .id("lang-toggle")
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(R_SM))
+                    .bg(bg_elevated())
+                    .border_1()
+                    .border_color(border_subtle())
+                    .text_size(px(10.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(text_secondary())
+                    .cursor_pointer()
+                    .hover(|h| h.bg(bg_hover()).border_color(border_strong()).text_color(text_primary()))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_language(cx)))
+                    .child(if l.is_pt() { "PT" } else { "EN" }),
+            );
 
         let primary_items = [
             (NavSection::Keys, Icon::Keyboard, l.t("Teclas", "Keymap")),
@@ -124,41 +174,35 @@ impl OpenMadApp {
             (NavSection::AppTrigger, Icon::AppWindow, l.t("Troca por App", "App Trigger")),
         ];
 
-        let mut nav_primary = Column::new().spacing(4);
+        let mut nav_primary = div().flex().flex_col().gap(px(3.0)).w_full();
         for (sec, ic, lbl) in primary_items {
-            nav_primary = nav_primary.push(self.nav_item(sec, ic, lbl, accent));
+            nav_primary = nav_primary.child(self.nav_item(sec, ic, lbl, accent, cx));
         }
-
-        let divider = container(Space::with_height(Length::Fixed(1.0)))
-            .width(Length::Fill)
-            .style(|_| iced::widget::container::Style {
-                background: Some(iced::Background::Color(BORDER_SUBTLE)),
-                ..Default::default()
-            });
 
         let sys_items = [
             (NavSection::System, Icon::HardDrive, l.t("Sistema & Flash", "System & Flash")),
             (NavSection::Settings, Icon::Settings, l.t("Configurações", "Settings")),
         ];
-        let mut nav_sys = Column::new().spacing(4);
+        let mut nav_sys = div().flex().flex_col().gap(px(3.0)).w_full();
         for (sec, ic, lbl) in sys_items {
-            nav_sys = nav_sys.push(self.nav_item(sec, ic, lbl, accent));
+            nav_sys = nav_sys.child(self.nav_item(sec, ic, lbl, accent, cx));
         }
 
+        // Device status card at bottom of sidebar
         let status_color = if self.snap.connected {
             if self.snap.read_only {
-                AMBER_WARN
+                amber_warn()
             } else {
-                GREEN_OK
+                green_ok()
             }
         } else if self.snap.in_bootloader {
-            AMBER_WARN
+            amber_warn()
         } else {
-            RED_DANGER
+            red_danger()
         };
 
         let dev_title = if self.snap.connected {
-            self.snap.board.name.to_string()
+            self.snap.board.name.clone()
         } else if self.snap.in_bootloader {
             l.t("Modo Bootloader", "Bootloader Mode").to_string()
         } else {
@@ -170,253 +214,310 @@ impl OpenMadApp {
             if self.snap.read_only {
                 format!("v{pv} · {}", l.t("Somente leitura", "Read-only"))
             } else {
-                format!("fw proto v{pv} · USB")
+                format!("proto v{pv} · USB HID")
             }
         } else {
-            l.t("Conecte via USB", "Connect via USB").to_string()
+            l.t("Conecte via USB-C", "Connect via USB-C").to_string()
         };
 
-        let device_card = container(
-            column![
-                row![
-                    container(Space::with_width(Length::Fixed(8.0)).height(Length::Fixed(8.0)))
-                        .style(move |_| iced::widget::container::Style {
-                            background: Some(iced::Background::Color(status_color)),
-                            border: iced::Border {
-                                radius: 999.0.into(),
-                                ..Default::default()
-                            },
-                            ..Default::default()
-                        }),
-                    column![
-                        text(dev_title)
-                            .size(type_scale::CAPTION + 1)
-                            .font(FONT_SEMIBOLD)
-                            .color(TEXT_PRIMARY),
-                        text(dev_sub)
-                            .size(type_scale::CAPTION)
-                            .color(TEXT_MUTED),
-                    ]
-                    .spacing(1),
-                ]
-                .spacing(9)
-                .align_y(Alignment::Center),
-                button(
-                    row![
-                        icon(Icon::Minimize, 13, TEXT_SECONDARY),
-                        text(l.t("Minimizar p/ bandeja", "Minimize to tray"))
-                            .size(type_scale::CAPTION + 1)
-                            .font(FONT_MEDIUM)
-                            .color(TEXT_SECONDARY),
-                    ]
-                    .spacing(6)
-                    .align_y(Alignment::Center),
+        let device_card = elevated_box()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .w_full()
+            .p(px(12.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.0))
+                    .child(
+                        div()
+                            .w(px(8.0))
+                            .h(px(8.0))
+                            .flex_shrink_0()
+                            .rounded(px(999.0))
+                            .bg(status_color)
+                            .shadow(glow_shadow(status_color, px(8.0))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w(px(0.0))
+                            .child(
+                                div()
+                                    .text_size(px(type_scale::CAPTION + 0.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(text_primary())
+                                    .truncate()
+                                    .child(dev_title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(text_muted())
+                                    .truncate()
+                                    .child(dev_sub),
+                            ),
+                    ),
+            )
+            .child(
+                secondary_button(
+                    "hide-to-tray",
+                    l.t("Minimizar p/ bandeja", "Minimize to tray"),
+                    Some(Icon::Minimize),
                 )
-                .width(Length::Fill)
-                .padding([6, 10])
-                .style(secondary_button_style)
-                .on_press(Message::HideToTray),
-            ]
-            .spacing(10)
-            .padding(12),
-        )
-        .width(Length::Fill)
-        .style(elevated_card_style);
+                .w_full()
+                .h(px(28.0))
+                .on_click(cx.listener(|this, _, _, cx| this.hide_to_tray(cx))),
+            );
 
-        let content = column![
-            brand,
-            Space::with_height(Length::Fixed(6.0)),
-            nav_primary,
-            divider,
-            nav_sys,
-            Space::with_height(Length::Fill),
-            device_card,
-        ]
-        .spacing(10)
-        .padding(SP_LG);
-
-        container(content)
-            .width(Length::Fixed(228.0))
-            .height(Length::Fill)
-            .style(sidebar_style)
-            .into()
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .w(px(236.0))
+            .h_full()
+            .flex_shrink_0()
+            .p(px(16.0))
+            .bg(bg_sidebar())
+            .border_r_1()
+            .border_color(border_subtle())
+            .child(brand)
+            .child(div().h(px(4.0)))
+            .child(nav_primary)
+            .child(div().w_full().h(px(1.0)).my(px(4.0)).bg(border_subtle()))
+            .child(nav_sys)
+            .child(div().flex_1())
+            .child(device_card)
     }
 
-    fn nav_item<'a>(
+    fn nav_item(
         &self,
         section: NavSection,
         ic: Icon,
-        label: &'a str,
-        accent: Color,
-    ) -> Element<'a, Message> {
+        label: &'static str,
+        accent: Hsla,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let active = self.section == section;
-        let icon_color = if active { accent } else { TEXT_SECONDARY };
-        let text_color = if active { TEXT_PRIMARY } else { TEXT_SECONDARY };
+        let icon_color = if active { accent } else { text_secondary() };
+        let label_color = if active { text_primary() } else { text_secondary() };
 
-        let bar = container(Space::with_width(Length::Fixed(3.0)).height(Length::Fixed(16.0)))
-            .style(move |_| iced::widget::container::Style {
-                background: Some(iced::Background::Color(if active {
-                    accent
-                } else {
-                    Color::TRANSPARENT
-                })),
-                border: iced::Border {
-                    radius: 999.0.into(),
-                    ..Default::default()
-                },
-                ..Default::default()
-            });
-
-        button(
-            row![
-                bar,
-                icon(ic, 15, icon_color),
-                text(label)
-                    .size(type_scale::BODY)
-                    .font(if active { FONT_SEMIBOLD } else { FONT_MEDIUM })
-                    .color(text_color),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center),
-        )
-        .width(Length::Fill)
-        .padding([8, 10])
-        .style(nav_button_style(active, accent))
-        .on_press(Message::SelectSection(section))
-        .into()
+        div()
+            .id(SharedString::from(format!("nav-{section:?}")))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .w_full()
+            .px(px(10.0))
+            .py(px(8.5))
+            .rounded(px(R_MD))
+            .bg(if active {
+                with_alpha(accent, 0.14)
+            } else {
+                hsla(0.0, 0.0, 0.0, 0.0)
+            })
+            .border_1()
+            .border_color(if active {
+                with_alpha(accent, 0.36)
+            } else {
+                hsla(0.0, 0.0, 0.0, 0.0)
+            })
+            .cursor_pointer()
+            .when(!active, |el| {
+                el.hover(|h| h.bg(bg_elevated()).text_color(text_primary()))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.select_section(section, cx)))
+            .child(
+                div()
+                    .w(px(3.0))
+                    .h(px(16.0))
+                    .rounded(px(999.0))
+                    .bg(if active { accent } else { hsla(0.0, 0.0, 0.0, 0.0) }),
+            )
+            .child(icon(ic, 15.0, icon_color))
+            .child(
+                div()
+                    .text_size(px(type_scale::BODY))
+                    .font_weight(if active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_color(label_color)
+                    .child(label),
+            )
     }
 
-    fn view_header(&self, accent: Color) -> Element<'_, Message> {
+    fn view_header(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
         let l = self.lang;
         let title = self.section.title(l);
-
-        let prof_list = if self.profiles.is_empty() {
-            vec![l.t("(Sem perfil)", "(No profile)").to_string()]
-        } else {
-            self.profiles.clone()
-        };
         let cur_prof = self
             .selected_profile
             .clone()
-            .or_else(|| prof_list.first().cloned());
+            .unwrap_or_else(|| l.t("(Sem perfil)", "(No profile)").to_string());
 
-        let prof_picker = pick_list(prof_list, cur_prof, Message::SelectProfile)
-            .style(pick_list_style)
-            .padding([6, 10])
-            .text_size(type_scale::BODY);
-
-        let mut right_row = Row::new().spacing(SP_SM).align_y(Alignment::Center);
+        let mut right_row = div().flex().items_center().gap(px(10.0));
 
         if self.has_unsaved_changes() {
-            right_row = right_row.push(badge(
-                l.t("Alterações não salvas", "Unsaved changes"),
-                AMBER_WARN,
+            right_row = right_row.child(badge(
+                l.t("Alterações em RAM", "Unsaved in RAM"),
+                amber_warn(),
             ));
         }
 
-        right_row = right_row.push(
-            row![
-                text(l.t("Perfil:", "Profile:"))
-                    .size(type_scale::CAPTION + 1)
-                    .color(TEXT_MUTED),
-                prof_picker,
-                button(icon(Icon::MoreHorizontal, 15, TEXT_PRIMARY))
-                    .padding([7, 9])
-                    .style(secondary_button_style)
-                    .on_press(Message::ToggleProfileMenu),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center),
+        right_row = right_row.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .text_size(px(type_scale::CAPTION))
+                        .text_color(text_muted())
+                        .child(l.t("Perfil:", "Profile:")),
+                )
+                .child(
+                    dropdown_trigger("header-profile-pick", cur_prof, 138.0).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.active_popover =
+                                if this.active_popover == Some(ActivePopover::ProfileSelect) {
+                                    None
+                                } else {
+                                    Some(ActivePopover::ProfileSelect)
+                                };
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    icon_button("header-profile-more", Icon::MoreHorizontal, 15.0, text_primary(), false)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.active_popover =
+                                if this.active_popover == Some(ActivePopover::ProfileActions) {
+                                    None
+                                } else {
+                                    Some(ActivePopover::ProfileActions)
+                                };
+                            cx.notify();
+                        })),
+                ),
         );
 
-        let save_btn = row![
-            button(
-                row![
-                    icon(Icon::Save, 14, contrast_on(accent)),
-                    text(l.t("Salvar", "Save"))
-                        .size(type_scale::BODY)
-                        .font(FONT_SEMIBOLD),
-                    icon(Icon::ChevronDown, 13, contrast_on(accent)),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
+        right_row = right_row.child(
+            primary_button("header-save-btn", l.t("Salvar", "Save"), Some(Icon::Save), accent)
+                .child(icon(Icon::ChevronDown, 12.0, contrast_on(accent)))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.active_popover = if this.active_popover == Some(ActivePopover::SaveMenu) {
+                        None
+                    } else {
+                        Some(ActivePopover::SaveMenu)
+                    };
+                    cx.notify();
+                })),
+        );
+
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .h(px(58.0))
+            .flex_shrink_0()
+            .px(px(24.0))
+            .bg(bg_header())
+            .border_b_1()
+            .border_color(border_subtle())
+            .child(
+                div()
+                    .text_size(px(type_scale::TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(text_primary())
+                    .child(title),
             )
-            .padding([7, 13])
-            .style(primary_button_style(accent))
-            .on_press(Message::ToggleSaveMenu),
-        ];
-
-        right_row = right_row.push(save_btn);
-
-        container(
-            row![
-                text(title)
-                    .size(type_scale::TITLE)
-                    .font(FONT_SEMIBOLD)
-                    .color(TEXT_PRIMARY),
-                Space::with_width(Length::Fill),
-                right_row,
-            ]
-            .align_y(Alignment::Center)
-            .padding([12, 22]),
-        )
-        .width(Length::Fill)
-        .style(header_style)
-        .into()
+            .child(right_row)
     }
 
-    fn view_body(&self, accent: Color) -> Element<'_, Message> {
+    fn view_body(&mut self, accent: Hsla, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let l = self.lang;
-        let mut col = Column::new().spacing(SP_MD).padding([16, 22]);
+        let mut content = div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .w_full()
+            .px(px(24.0))
+            .py(px(18.0));
 
         if self.snap.connected && !self.snap.firmware_verified {
             let pv = self.snap.protocol_version.unwrap_or(0);
-            col = col.push(
-                container(
-                    row![
-                        icon(Icon::AlertTriangle, 15, AMBER_WARN),
-                        text(format!(
-                            "{} v{pv} != v{KNOWN_PROTOCOL_VERSION}. {}",
-                            l.t("Aviso: Protocolo do firmware", "Warning: Firmware protocol"),
-                            l.t("Faça um backup antes de gravar.", "Take a backup before writing.")
-                        ))
-                        .size(type_scale::CAPTION + 1)
-                        .color(AMBER_WARN),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
-                )
-                .width(Length::Fill)
-                .padding([8, 12])
-                .style(warn_banner_style),
+            content = content.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.0))
+                    .w_full()
+                    .px(px(14.0))
+                    .py(px(9.0))
+                    .rounded(px(R_MD))
+                    .bg(with_alpha(amber_warn(), 0.12))
+                    .border_1()
+                    .border_color(with_alpha(amber_warn(), 0.36))
+                    .child(icon(Icon::AlertTriangle, 15.0, amber_warn()))
+                    .child(
+                        div()
+                            .text_size(px(type_scale::CAPTION + 0.5))
+                            .text_color(amber_warn())
+                            .child(format!(
+                                "{} v{pv} != v{KNOWN_PROTOCOL_VERSION}. {}",
+                                l.t("Aviso: Protocolo do firmware", "Warning: Firmware protocol"),
+                                l.t("Faça um backup antes de gravar.", "Take a backup before writing.")
+                            )),
+                    ),
             );
         }
 
         if self.snap.connected && self.snap.read_only {
-            col = col.push(
-                container(
-                    row![
-                        icon(Icon::AlertTriangle, 15, AMBER_WARN),
-                        text(
-                            self.snap
-                                .read_only_reason
-                                .as_deref()
-                                .unwrap_or(l.t("Placa em modo somente leitura", "Board opened read-only")),
-                        )
-                        .size(type_scale::CAPTION + 1)
-                        .color(AMBER_WARN),
-                        Space::with_width(Length::Fill),
-                        button(text(l.t("Desbloquear Escrita", "Unlock Writes")).size(type_scale::CAPTION + 1))
-                            .padding([4, 10])
-                            .style(secondary_button_style)
-                            .on_press(Message::RequestUnlockBoard),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
-                )
-                .width(Length::Fill)
-                .padding([8, 12])
-                .style(warn_banner_style),
+            content = content.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .w_full()
+                    .px(px(14.0))
+                    .py(px(9.0))
+                    .rounded(px(R_MD))
+                    .bg(with_alpha(amber_warn(), 0.12))
+                    .border_1()
+                    .border_color(with_alpha(amber_warn(), 0.36))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(icon(Icon::AlertTriangle, 15.0, amber_warn()))
+                            .child(
+                                div()
+                                    .text_size(px(type_scale::CAPTION + 0.5))
+                                    .text_color(amber_warn())
+                                    .child(
+                                        self.snap
+                                            .read_only_reason
+                                            .clone()
+                                            .unwrap_or_else(|| {
+                                                l.t("Placa em modo somente leitura", "Board opened read-only")
+                                                    .to_string()
+                                            }),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        secondary_button("unlock-banner-btn", l.t("Desbloquear Escrita", "Unlock Writes"), None)
+                            .h(px(26.0))
+                            .on_click(cx.listener(|this, _, _, cx| this.request_unlock_board(cx))),
+                    ),
             );
         }
 
@@ -424,52 +525,83 @@ impl OpenMadApp {
             self.section,
             NavSection::Keys | NavSection::Lighting | NavSection::Performance | NavSection::Advanced
         ) {
-            col = col.push(self.view_keyboard_card(accent));
+            content = content.child(self.view_keyboard_card(accent, cx));
         }
 
-        let page_content: Element<'_, Message> = match self.section {
-            NavSection::Keys => self.view_keys_page(accent),
-            NavSection::Lighting => self.view_lighting_page(accent),
-            NavSection::Performance => self.view_performance_page(accent),
-            NavSection::Advanced => self.view_advanced_page(accent),
-            NavSection::Macros => self.view_macros_page(accent),
-            NavSection::AppTrigger => self.view_app_trigger_page(accent),
-            NavSection::System => self.view_system_page(accent),
-            NavSection::Settings => self.view_settings_page(accent),
+        let page: AnyElement = match self.section {
+            NavSection::Keys => self.view_keys_page(accent, cx).into_any_element(),
+            NavSection::Lighting => self.view_lighting_page(accent, cx).into_any_element(),
+            NavSection::Performance => self.view_performance_page(accent, cx).into_any_element(),
+            NavSection::Advanced => self.view_advanced_page(accent, cx).into_any_element(),
+            NavSection::Macros => self.view_macros_page(accent, window, cx).into_any_element(),
+            NavSection::AppTrigger => self.view_app_trigger_page(accent, cx).into_any_element(),
+            NavSection::System => self.view_system_page(accent, cx).into_any_element(),
+            NavSection::Settings => self.view_settings_page(accent, cx).into_any_element(),
         };
 
-        col = col.push(scrollable(page_content).height(Length::Fill));
+        content = content.child(page);
 
-        col.width(Length::Fill).height(Length::Fill).into()
+        div()
+            .id("main-scroll-area")
+            .flex_1()
+            .w_full()
+            .min_h(px(0.0))
+            .overflow_y_scroll()
+            .track_scroll(&self.page_scroll)
+            .child(content)
     }
 
-    fn view_keyboard_card(&self, accent: Color) -> Element<'_, Message> {
+    fn view_keyboard_card(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
         let l = self.lang;
 
-        if !self.snap.connected && self.screenshot_target.is_none() {
-            let checklist = column![
-                text(l.t("1. Verifique se o cabo USB-C está conectado diretamente ao PC.", "1. Ensure the USB-C cable is plugged directly into your PC."))
-                    .size(type_scale::CAPTION + 1)
-                    .color(TEXT_MUTED),
-                text(l.t("2. No Linux, garanta que a regra udev 60-openmad.rules está instalada.", "2. On Linux, make sure the 60-openmad.rules udev rule is installed."))
-                    .size(type_scale::CAPTION + 1)
-                    .color(TEXT_MUTED),
-                text(l.t("3. O teclado não pode estar em modo bootloader / atualização de firmware.", "3. Make sure the keyboard is not in bootloader / firmware update mode."))
-                    .size(type_scale::CAPTION + 1)
-                    .color(TEXT_MUTED),
-            ]
-            .spacing(4)
-            .align_x(Alignment::Start);
+        if !self.snap.connected && !self.demo_mode {
+            let mut checklist = div()
+                .flex()
+                .flex_col()
+                .gap(px(5.0))
+                .mt(px(6.0))
+                .p(px(14.0))
+                .rounded(px(R_MD))
+                .bg(bg_elevated())
+                .border_1()
+                .border_color(border_subtle())
+                .child(
+                    div()
+                        .text_size(px(type_scale::CAPTION))
+                        .text_color(text_secondary())
+                        .child(l.t(
+                            "1. Verifique se o cabo USB-C está conectado diretamente ao PC.",
+                            "1. Ensure the USB-C cable is plugged directly into your PC.",
+                        )),
+                )
+                .child(
+                    div()
+                        .text_size(px(type_scale::CAPTION))
+                        .text_color(text_secondary())
+                        .child(l.t(
+                            "2. No Linux, garanta que a regra udev 60-openmad.rules está instalada.",
+                            "2. On Linux, make sure the 60-openmad.rules udev rule is installed.",
+                        )),
+                )
+                .child(
+                    div()
+                        .text_size(px(type_scale::CAPTION))
+                        .text_color(text_secondary())
+                        .child(l.t(
+                            "3. O teclado não pode estar em modo bootloader / atualização de firmware.",
+                            "3. Make sure the keyboard is not in bootloader / firmware update mode.",
+                        )),
+                );
 
-            let err_note = self.snap.error.as_deref().map(|e| {
-                text(e).size(type_scale::CAPTION).color(AMBER_WARN)
-            });
-
-            let extra = column![checklist]
-                .push_maybe(err_note)
-                .spacing(6)
-                .align_x(Alignment::Center)
-                .into();
+            if let Some(ref e) = self.snap.error {
+                checklist = checklist.child(
+                    div()
+                        .mt(px(4.0))
+                        .text_size(px(type_scale::CAPTION - 0.5))
+                        .text_color(amber_warn())
+                        .child(e.clone()),
+                );
+            }
 
             return empty_state(
                 Icon::Usb,
@@ -478,15 +610,12 @@ impl OpenMadApp {
                     "Aguardando dispositivo MAD68 HE / MAD60 HE (VID 0x373B)…",
                     "Waiting for MAD68 HE / MAD60 HE device (VID 0x373B)…",
                 ),
-                Some(extra),
-                None,
+                Some(checklist.into_any_element()),
                 accent,
             );
         }
 
-        let sel_hint = if self.adv_pick_target.is_some()
-            && self.section == NavSection::Advanced
-        {
+        let sel_hint = if self.adv_pick_target.is_some() && self.section == NavSection::Advanced {
             l.t(
                 "Modo seleção de par: clique em uma tecla abaixo para atribuir",
                 "Pair picking mode: click a key below to assign",
@@ -506,60 +635,97 @@ impl OpenMadApp {
             )
         };
 
-        let toolbar = row![
-            text(sel_hint)
-                .size(type_scale::CAPTION + 1)
-                .font(FONT_MEDIUM)
-                .color(TEXT_SECONDARY),
-            Space::with_width(Length::Fill),
-            button(text("WASD").size(type_scale::CAPTION))
-                .padding([4, 8])
-                .style(secondary_button_style)
-                .on_press(Message::SelectKeyZone(KeyZone::Wasd)),
-            button(text(l.t("Setas", "Arrows")).size(type_scale::CAPTION))
-                .padding([4, 8])
-                .style(secondary_button_style)
-                .on_press(Message::SelectKeyZone(KeyZone::Arrows)),
-            button(text(l.t("Números", "Numbers")).size(type_scale::CAPTION))
-                .padding([4, 8])
-                .style(secondary_button_style)
-                .on_press(Message::SelectKeyZone(KeyZone::Numbers)),
-            button(text("Mods").size(type_scale::CAPTION))
-                .padding([4, 8])
-                .style(secondary_button_style)
-                .on_press(Message::SelectKeyZone(KeyZone::Modifiers)),
-            button(text(l.t("Todas", "All")).size(type_scale::CAPTION))
-                .padding([4, 9])
-                .style(secondary_button_style)
-                .on_press(Message::SelectAllKeys),
-            button(text(l.t("Limpar", "Clear")).size(type_scale::CAPTION))
-                .padding([4, 9])
-                .style(secondary_button_style)
-                .on_press(Message::SelectNoKeys),
-            button(text(l.t("Inverter", "Invert")).size(type_scale::CAPTION))
-                .padding([4, 9])
-                .style(secondary_button_style)
-                .on_press(Message::InvertKeys),
-            button(
-                icon(
-                    if self.keyboard_collapsed {
-                        Icon::ChevronDown
-                    } else {
-                        Icon::ChevronUp
-                    },
-                    14,
-                    TEXT_SECONDARY,
-                ),
+        let toolbar = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .w_full()
+            .child(
+                div()
+                    .text_size(px(type_scale::CAPTION + 0.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(text_secondary())
+                    .child(sel_hint),
             )
-            .padding([4, 8])
-            .style(ghost_button_style)
-            .on_press(Message::ToggleKeyboardCollapsed),
-        ]
-        .spacing(5)
-        .align_y(Alignment::Center);
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .child(
+                        compact_chip_button("zone-wasd", "WASD", false, accent).on_click(
+                            cx.listener(|this, _, _, cx| this.select_key_zone(KeyZone::Wasd, cx)),
+                        ),
+                    )
+                    .child(
+                        compact_chip_button("zone-arrows", l.t("Setas", "Arrows"), false, accent)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.select_key_zone(KeyZone::Arrows, cx)
+                            })),
+                    )
+                    .child(
+                        compact_chip_button("zone-nums", l.t("Números", "Numbers"), false, accent)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.select_key_zone(KeyZone::Numbers, cx)
+                            })),
+                    )
+                    .child(
+                        compact_chip_button("zone-mods", "Mods", false, accent).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.select_key_zone(KeyZone::Modifiers, cx)
+                            }),
+                        ),
+                    )
+                    .child(
+                        compact_chip_button("zone-all", l.t("Todas", "All"), false, accent)
+                            .on_click(cx.listener(|this, _, _, cx| this.select_all_keys(cx))),
+                    )
+                    .child(
+                        compact_chip_button("zone-clear", l.t("Limpar", "Clear"), false, accent)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.selected_keys.clear();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        compact_chip_button("zone-inv", l.t("Inverter", "Invert"), false, accent)
+                            .on_click(cx.listener(|this, _, _, cx| this.invert_keys(cx))),
+                    )
+                    .child(
+                        icon_button(
+                            "kb-collapse",
+                            if self.keyboard_collapsed {
+                                Icon::ChevronDown
+                            } else {
+                                Icon::ChevronUp
+                            },
+                            14.0,
+                            text_secondary(),
+                            true,
+                        )
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.keyboard_collapsed = !this.keyboard_collapsed;
+                            cx.notify();
+                        })),
+                    ),
+            );
 
-        let mut card_col = Column::new().spacing(SP_SM).padding([10, 12]);
-        card_col = card_col.push(toolbar);
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .w_full()
+            .px(px(14.0))
+            .py(px(12.0))
+            .rounded(px(R_LG))
+            .bg(card_background())
+            .border_1()
+            .border_color(border_glass_top())
+            .shadow(card_shadow())
+            .child(toolbar);
 
         if !self.keyboard_collapsed {
             let mode = match self.section {
@@ -583,112 +749,171 @@ impl OpenMadApp {
             } else {
                 None
             };
-            let kb = KeyboardCanvas {
+            let data = KeyboardRenderData {
                 rows: self.snap.board.rows,
                 cols: self.snap.board.cols,
-                populated: &self.snap.populated,
-                selected: &self.selected_keys,
+                populated: self.snap.populated.clone(),
+                selected: self.selected_keys.clone(),
                 mode,
                 layer: self.layer,
-                keymap: cfg_ref.map(|c| c.keymap.as_slice()).unwrap_or(&[]),
-                actuation: cfg_ref.map(|c| c.actuation.as_slice()).unwrap_or(&[]),
-                rapid_trigger: cfg_ref.map(|c| c.rapid_trigger.as_slice()).unwrap_or(&[]),
-                trip_mm: &self.snap.trip_mm,
-                adc_raw: &self.snap.adc_raw,
+                keymap: cfg_ref.map(|c| c.keymap.clone()).unwrap_or_default(),
+                actuation: cfg_ref.map(|c| c.actuation.clone()).unwrap_or_default(),
+                rapid_trigger: cfg_ref.map(|c| c.rapid_trigger.clone()).unwrap_or_default(),
+                trip_mm: self.snap.trip_mm.clone(),
+                adc_raw: self.snap.adc_raw.clone(),
                 calibration_view: self.section == NavSection::Performance
                     && self.perf_sub == PerfSubTab::Calibration,
-                key_colors: cfg_ref.map(|c| c.key_colors.as_slice()).unwrap_or(&[]),
+                key_colors: cfg_ref.map(|c| c.key_colors.clone()).unwrap_or_default(),
                 light_effect: self.light_draft.effect,
                 light_color: [self.light_draft.r, self.light_draft.g, self.light_draft.b],
-                advanced_keys: cfg_ref.map(|c| c.advanced_keys.as_slice()).unwrap_or(&[]),
+                advanced_keys: cfg_ref.map(|c| c.advanced_keys.clone()).unwrap_or_default(),
                 adv_pair_highlight,
                 accent,
             };
-            card_col = card_col.push(kb.view(Message::Keyboard));
+            let app_ent = cx.entity().clone();
+            card = card.child(render_keyboard(data, self.hover_key.clone(), move |ev, _, cx| {
+                app_ent.update(cx, |this, cx| this.on_keyboard_event(ev, cx));
+            }));
         }
 
-        container(card_col)
-            .width(Length::Fill)
-            .style(card_style)
-            .into()
+        card
     }
 
-    fn view_profile_menu(&self, accent: Color) -> Element<'_, Message> {
+    // ---- Popovers ----
+
+    fn popover_panel(&self, width: f32) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .w(px(width))
+            .p(px(8.0))
+            .rounded(px(R_MD))
+            .bg(bg_elevated())
+            .border_1()
+            .border_color(border_strong())
+            .shadow(popover_shadow())
+    }
+
+    fn popover_option_row(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<String>,
+        active: bool,
+        accent: Hsla,
+    ) -> gpui::Stateful<Div> {
+        div()
+            .id(id.into())
+            .flex()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .px(px(10.0))
+            .py(px(7.0))
+            .rounded(px(R_SM))
+            .bg(if active {
+                with_alpha(accent, 0.16)
+            } else {
+                hsla(0.0, 0.0, 0.0, 0.0)
+            })
+            .text_size(px(type_scale::CAPTION + 1.0))
+            .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+            .text_color(if active { accent } else { text_primary() })
+            .cursor_pointer()
+            .hover(|h| h.bg(bg_hover()))
+            .child(label.into())
+            .when(active, |el| el.child(icon(Icon::Check, 13.0, accent)))
+    }
+
+    fn view_profile_select_popover(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
+        let l = self.lang;
+        let mut panel = self.popover_panel(220.0);
+        if self.profiles.is_empty() {
+            panel = panel.child(
+                div()
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .text_size(px(type_scale::CAPTION))
+                    .text_color(text_muted())
+                    .child(l.t("Nenhum perfil salvo", "No saved profiles")),
+            );
+        } else {
+            for (idx, name) in self.profiles.iter().enumerate() {
+                let active = self.selected_profile.as_deref() == Some(name.as_str());
+                let n = name.clone();
+                panel = panel.child(
+                    self.popover_option_row(format!("prof-opt-{idx}"), name.clone(), active, accent)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.select_profile(n.clone(), cx);
+                        })),
+                );
+            }
+        }
+        div()
+            .absolute()
+            .top(px(56.0))
+            .right(px(154.0))
+            .child(panel)
+    }
+
+    fn view_profile_actions_popover(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
         let l = self.lang;
         let has_sel = self.selected_profile.is_some();
 
-        let new_row = row![
-            text_input(l.t("Novo perfil…", "New profile…"), &self.new_profile_name)
-                .on_input(Message::NewProfileNameChanged)
-                .on_submit(Message::CreateProfile(false))
-                .padding([6, 9])
-                .size(type_scale::CAPTION + 1)
-                .style(input_style(accent)),
-            button(icon(Icon::Plus, 14, contrast_on(accent)))
-                .padding([6, 10])
-                .style(primary_button_style(accent))
-                .on_press(Message::CreateProfile(false)),
-        ]
-        .spacing(6);
+        let new_row = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .w_full()
+            .pb(px(4.0))
+            .child(div().flex_1().child(self.input_new_profile.clone()))
+            .child(
+                primary_button("prof-create-btn", "", Some(Icon::Plus), accent)
+                    .w(px(32.0))
+                    .px(px(0.0))
+                    .on_click(cx.listener(|this, _, _, cx| this.create_profile(false, cx))),
+            );
 
-        let mut items = Column::new().spacing(4);
-        items = items.push(new_row);
-        items = items.push(self.menu_action_btn(
-            Icon::Upload,
-            l.t("Importar JSON…", "Import JSON…"),
-            Message::ImportProfile,
-            false,
-        ));
+        let mut panel = self.popover_panel(268.0).child(new_row);
+
+        panel = panel.child(
+            self.menu_action_row("prof-import", Icon::Upload, l.t("Importar JSON…", "Import JSON…"), false)
+                .on_click(cx.listener(|this, _, _, cx| this.import_profile(cx))),
+        );
+
         if has_sel {
-            items = items.push(self.menu_action_btn(
-                Icon::Download,
-                l.t("Exportar perfil", "Export profile"),
-                Message::ExportProfile,
-                false,
-            ));
-            items = items.push(self.menu_action_btn(
-                Icon::Copy,
-                l.t("Duplicar perfil", "Duplicate profile"),
-                Message::DuplicateProfile,
-                false,
-            ));
-            items = items.push(self.menu_action_btn(
-                Icon::Pencil,
-                l.t("Renomear (usa campo acima)", "Rename (uses box above)"),
-                Message::RenameProfile,
-                false,
-            ));
-            items = items.push(self.menu_action_btn(
-                Icon::HardDrive,
-                l.t("Definir como padrão Onboard", "Set as Onboard default"),
-                Message::RequestSaveProfileOnboard,
-                false,
-            ));
-            items = items.push(self.menu_action_btn(
-                Icon::Trash,
-                l.t("Excluir perfil", "Delete profile"),
-                Message::RequestDeleteProfile,
-                true,
-            ));
+            panel = panel
+                .child(
+                    self.menu_action_row("prof-export", Icon::Download, l.t("Exportar perfil", "Export profile"), false)
+                        .on_click(cx.listener(|this, _, _, cx| this.export_profile(cx))),
+                )
+                .child(
+                    self.menu_action_row("prof-dup", Icon::Copy, l.t("Duplicar perfil", "Duplicate profile"), false)
+                        .on_click(cx.listener(|this, _, _, cx| this.duplicate_profile(cx))),
+                )
+                .child(
+                    self.menu_action_row("prof-ren", Icon::Pencil, l.t("Renomear (usa campo acima)", "Rename (uses box above)"), false)
+                        .on_click(cx.listener(|this, _, _, cx| this.rename_profile(cx))),
+                )
+                .child(
+                    self.menu_action_row("prof-onboard", Icon::HardDrive, l.t("Definir como padrão Onboard", "Set as Onboard default"), false)
+                        .on_click(cx.listener(|this, _, _, cx| this.request_save_profile_onboard(cx))),
+                )
+                .child(div().h(px(1.0)).w_full().my(px(2.0)).bg(border_subtle()))
+                .child(
+                    self.menu_action_row("prof-del", Icon::Trash, l.t("Excluir perfil", "Delete profile"), true)
+                        .on_click(cx.listener(|this, _, _, cx| this.request_delete_profile(cx))),
+                );
         }
 
-        let panel = container(items.padding(10))
-            .width(Length::Fixed(260.0))
-            .style(toast_style(false));
-
-        container(
-            row![
-                Space::with_width(Length::Fill),
-                column![Space::with_height(Length::Fixed(56.0)), panel],
-                Space::with_width(Length::Fixed(118.0)),
-            ],
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        div()
+            .absolute()
+            .top(px(56.0))
+            .right(px(120.0))
+            .child(panel)
     }
 
-    fn view_save_menu(&self, accent: Color) -> Element<'_, Message> {
+    fn view_save_menu_popover(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
         let l = self.lang;
         let prof_label = self
             .selected_profile
@@ -696,281 +921,478 @@ impl OpenMadApp {
             .map(|n| format!("{} \"{n}\"", l.t("Salvar no perfil", "Save to profile")))
             .unwrap_or_else(|| l.t("Salvar no perfil", "Save to profile").to_string());
 
-        let panel = container(
-            column![
-                button(
-                    row![
-                        icon(Icon::Save, 14, accent),
-                        column![
-                            text(prof_label)
-                                .size(type_scale::BODY)
-                                .font(FONT_MEDIUM)
-                                .color(TEXT_PRIMARY),
-                            text(l.t("Salva em JSON no computador", "Saves JSON profile on disk"))
-                                .size(type_scale::CAPTION)
-                                .color(TEXT_MUTED),
-                        ]
-                        .spacing(1),
-                    ]
-                    .spacing(10)
-                    .align_y(Alignment::Center),
-                )
-                .width(Length::Fill)
-                .padding([8, 10])
-                .style(ghost_button_style)
-                .on_press(Message::SaveCurrentProfile),
-                button(
-                    row![
-                        icon(Icon::HardDrive, 14, GREEN_OK),
-                        column![
-                            text(l.t("Gravar na Memória Flash", "Write to Keyboard Flash"))
-                                .size(type_scale::BODY)
-                                .font(FONT_MEDIUM)
-                                .color(TEXT_PRIMARY),
-                            text(l.t("Persiste no teclado ao desligar", "Persists on keyboard across reboots"))
-                                .size(type_scale::CAPTION)
-                                .color(TEXT_MUTED),
-                        ]
-                        .spacing(1),
-                    ]
-                    .spacing(10)
-                    .align_y(Alignment::Center),
-                )
-                .width(Length::Fill)
-                .padding([8, 10])
-                .style(ghost_button_style)
-                .on_press(Message::RequestCommitToFlash),
-            ]
-            .spacing(4)
-            .padding(8),
-        )
-        .width(Length::Fixed(275.0))
-        .style(toast_style(false));
-
-        container(
-            row![
-                Space::with_width(Length::Fill),
-                column![Space::with_height(Length::Fixed(56.0)), panel],
-                Space::with_width(Length::Fixed(22.0)),
-            ],
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
-    }
-
-    fn view_confirm_modal<'a>(
-        &self,
-        dlg: &'a crate::app::ConfirmDialog,
-        accent: Color,
-    ) -> Element<'a, Message> {
-        let l = self.lang;
-        let confirm_btn = button(
-            text(&dlg.confirm_label)
-                .size(type_scale::BODY)
-                .font(FONT_MEDIUM),
-        )
-        .padding([8, 16])
-        .style(confirm_button_style(dlg.danger, accent))
-        .on_press(Message::ConfirmDialogAccept);
-
-        let panel = container(
-            column![
-                row![
-                    icon(
-                        Icon::AlertTriangle,
-                        18,
-                        if dlg.danger { RED_DANGER } else { AMBER_WARN },
+        let panel = self
+            .popover_panel(286.0)
+            .child(
+                div()
+                    .id("save-menu-profile")
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(9.0))
+                    .rounded(px(R_SM))
+                    .cursor_pointer()
+                    .hover(|h| h.bg(bg_hover()))
+                    .on_click(cx.listener(|this, _, _, cx| this.save_current_profile(cx)))
+                    .child(icon(Icon::Save, 15.0, accent))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(type_scale::BODY))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(text_primary())
+                                    .child(prof_label),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(text_muted())
+                                    .child(l.t("Salva em JSON no computador", "Saves JSON profile on disk")),
+                            ),
                     ),
-                    text(&dlg.title)
-                        .size(type_scale::TITLE - 2)
-                        .font(FONT_SEMIBOLD)
-                        .color(TEXT_PRIMARY),
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center),
-                text(&dlg.body)
-                    .size(type_scale::BODY)
-                    .color(TEXT_SECONDARY),
-                row![
-                    Space::with_width(Length::Fill),
-                    button(text(l.t("Cancelar", "Cancel")).size(type_scale::BODY))
-                        .padding([8, 14])
-                        .style(secondary_button_style)
-                        .on_press(Message::ConfirmDialogCancel),
-                    confirm_btn,
-                ]
-                .spacing(10),
-            ]
-            .spacing(SP_MD)
-            .padding(SP_LG),
-        )
-        .width(Length::Fixed(460.0))
-        .style(card_style);
+            )
+            .child(
+                div()
+                    .id("save-menu-flash")
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(9.0))
+                    .rounded(px(R_SM))
+                    .cursor_pointer()
+                    .hover(|h| h.bg(bg_hover()))
+                    .on_click(cx.listener(|this, _, _, cx| this.request_commit_to_flash(cx)))
+                    .child(icon(Icon::HardDrive, 15.0, green_ok()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(type_scale::BODY))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(text_primary())
+                                    .child(l.t("Gravar na Memória Flash", "Write to Keyboard Flash")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(text_muted())
+                                    .child(l.t(
+                                        "Persiste no teclado ao desligar",
+                                        "Persists on keyboard across reboots",
+                                    )),
+                            ),
+                    ),
+            );
 
-        container(panel)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .style(|_| iced::widget::container::Style {
-                background: Some(iced::Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.65))),
-                ..Default::default()
-            })
-            .into()
+        div()
+            .absolute()
+            .top(px(56.0))
+            .right(px(24.0))
+            .child(panel)
     }
 
-    fn view_diag_modal<'a>(
+    fn view_box_mode_popover(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
+        let l = self.lang;
+        let modes = [
+            (0u8, format!("0 · {}", l.t("Desligado", "Off"))),
+            (1, format!("1 · {}", l.t("Cor Fixa", "Constant"))),
+            (2, format!("2 · {}", l.t("Respiração", "Breathing"))),
+            (3, format!("3 · {}", l.t("Onda RGB", "RGB Wave"))),
+            (4, format!("4 · {}", l.t("Arco-Íris", "Rainbow"))),
+            (5, format!("5 · {}", l.t("Espectro", "Spectrum"))),
+            (6, format!("6 · {}", l.t("Flutuante", "Floating"))),
+        ];
+        let mut panel = self.popover_panel(220.0);
+        for (id, label) in modes {
+            let active = self.box_draft.mode == id;
+            panel = panel.child(
+                self.popover_option_row(format!("box-mode-{id}"), label, active, accent)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.box_draft.mode = id;
+                        this.ram_dirty = true;
+                        this.active_popover = None;
+                        this.sampler
+                            .send(openmad_core::sampler::DeviceCommand::SetBoxLight(this.box_draft));
+                        cx.notify();
+                    })),
+            );
+        }
+        self.centered_picker_overlay(l.t("Modo da Faixa Lateral", "Side Strip Mode"), panel)
+    }
+
+    fn view_macro_kind_popover(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
+        let l = self.lang;
+        let kinds = ["tap", "down", "up", "delay", "text"];
+        let mut panel = self.popover_panel(200.0);
+        for k in kinds {
+            let active = self.macro_step_kind == k;
+            let k_str = k.to_string();
+            panel = panel.child(
+                self.popover_option_row(format!("macro-kind-{k}"), k, active, accent)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.macro_step_kind = k_str.clone();
+                        this.active_popover = None;
+                        cx.notify();
+                    })),
+            );
+        }
+        self.centered_picker_overlay(l.t("Tipo de Passo da Macro", "Macro Step Type"), panel)
+    }
+
+    fn view_default_profile_popover(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
+        let l = self.lang;
+        let mut panel = self.popover_panel(240.0);
+        panel = panel.child(
+            self.popover_option_row(
+                "def-prof-none",
+                l.t("(Nenhum)", "(None)"),
+                self.switcher_cfg.default_profile.is_none(),
+                accent,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.set_default_profile(None, cx))),
+        );
+        for (idx, name) in self.profiles.iter().enumerate() {
+            let active = self.switcher_cfg.default_profile.as_deref() == Some(name.as_str());
+            let n = name.clone();
+            panel = panel.child(
+                self.popover_option_row(format!("def-prof-{idx}"), name.clone(), active, accent)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_default_profile(Some(n.clone()), cx);
+                    })),
+            );
+        }
+        self.centered_picker_overlay(l.t("Perfil Padrão de Fallback", "Default Fallback Profile"), panel)
+    }
+
+    fn view_language_popover(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
+        let l = self.lang;
+        let panel = self
+            .popover_panel(220.0)
+            .child(
+                self.popover_option_row("lang-pt", "Português (BR)", l.is_pt(), accent)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.active_popover = None;
+                        this.save_language(crate::i18n::Lang::Pt, cx);
+                    })),
+            )
+            .child(
+                self.popover_option_row("lang-en", "English", !l.is_pt(), accent)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.active_popover = None;
+                        this.save_language(crate::i18n::Lang::En, cx);
+                    })),
+            );
+        self.centered_picker_overlay(l.t("Idioma da Interface", "Interface Language"), panel)
+    }
+
+    fn centered_picker_overlay(&self, title: &'static str, panel: Div) -> Div {
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba(0x00000066))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .p(px(12.0))
+                    .rounded(px(R_LG))
+                    .bg(card_background())
+                    .border_1()
+                    .border_color(border_strong())
+                    .shadow(popover_shadow())
+                    .child(
+                        div()
+                            .px(px(6.0))
+                            .text_size(px(type_scale::CAPTION + 0.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(text_secondary())
+                            .child(title),
+                    )
+                    .child(panel),
+            )
+    }
+
+    fn menu_action_row(
         &self,
-        diag: &'a DiagnosticOutput,
-        accent: Color,
-    ) -> Element<'a, Message> {
+        id: impl Into<SharedString>,
+        ic: Icon,
+        label: &'static str,
+        danger: bool,
+    ) -> gpui::Stateful<Div> {
+        let color = if danger { red_danger() } else { text_primary() };
+        div()
+            .id(id.into())
+            .flex()
+            .items_center()
+            .gap(px(9.0))
+            .w_full()
+            .px(px(10.0))
+            .py(px(7.5))
+            .rounded(px(R_SM))
+            .cursor_pointer()
+            .text_size(px(type_scale::CAPTION + 0.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(color)
+            .hover(move |h| {
+                h.bg(if danger {
+                    with_alpha(red_danger(), 0.16)
+                } else {
+                    bg_hover()
+                })
+            })
+            .child(icon(ic, 14.0, color))
+            .child(label)
+    }
+
+    // ---- Modals & Toast ----
+
+    fn view_confirm_modal(
+        &self,
+        dlg: &ConfirmDialog,
+        accent: Hsla,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let l = self.lang;
+        let confirm_btn = if dlg.danger {
+            danger_button("confirm-ok", dlg.confirm_label.clone(), None)
+                .on_click(cx.listener(|this, _, _, cx| this.accept_confirm_dialog(cx)))
+        } else {
+            primary_button("confirm-ok", dlg.confirm_label.clone(), None, accent)
+                .on_click(cx.listener(|this, _, _, cx| this.accept_confirm_dialog(cx)))
+        };
+
+        div()
+            .id("confirm-modal-backdrop")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba(0x000000a6))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.0))
+                    .w(px(460.0))
+                    .p(px(22.0))
+                    .rounded(px(R_LG))
+                    .bg(card_background())
+                    .border_1()
+                    .border_color(border_strong())
+                    .shadow(popover_shadow())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(icon(
+                                Icon::AlertTriangle,
+                                18.0,
+                                if dlg.danger { red_danger() } else { amber_warn() },
+                            ))
+                            .child(
+                                div()
+                                    .text_size(px(16.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(text_primary())
+                                    .child(dlg.title.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(type_scale::BODY))
+                            .text_color(text_secondary())
+                            .child(dlg.body.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(10.0))
+                            .mt(px(4.0))
+                            .child(
+                                secondary_button("confirm-cancel", l.t("Cancelar", "Cancel"), None)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.confirm_dialog = None;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(confirm_btn),
+                    ),
+            )
+    }
+
+    fn view_diag_modal(
+        &self,
+        diag: &DiagnosticOutput,
+        accent: Hsla,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
         let l = self.lang;
         let wp = &diag.report.write_probe;
         let wp_badge = if !wp.ran {
-            badge(l.t("Somente leitura", "Read-only"), TEXT_SECONDARY)
+            badge(l.t("Somente leitura", "Read-only"), text_secondary())
         } else if wp.match_ok == Some(true) && wp.restored != Some(false) {
-            badge(l.t("Write Probe: PASSOU", "Write Probe: PASSED"), GREEN_OK)
+            badge(l.t("Write Probe: PASSOU", "Write Probe: PASSED"), green_ok())
         } else {
-            badge(l.t("Write Probe: FALHOU", "Write Probe: FAILED"), RED_DANGER)
+            badge(l.t("Write Probe: FALHOU", "Write Probe: FAILED"), red_danger())
         };
 
-        let panel = container(
-            column![
-                row![
-                    icon(Icon::HardDrive, 18, accent),
-                    text(l.t("Relatório de Diagnóstico da Placa", "Board Diagnostic Report"))
-                        .size(type_scale::TITLE - 2)
-                        .font(FONT_SEMIBOLD)
-                        .color(TEXT_PRIMARY),
-                    Space::with_width(Length::Fill),
-                    wp_badge,
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center),
-                text(format!(
-                    "{}: {}",
-                    l.t("Salvo em", "Saved to"),
-                    diag.path.display()
-                ))
-                .size(type_scale::CAPTION + 1)
-                .color(TEXT_MUTED),
-                container(
-                    scrollable(
-                        text(&diag.json)
-                            .size(type_scale::CAPTION)
-                            .color(TEXT_SECONDARY),
+        div()
+            .id("diag-modal-backdrop")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba(0x000000a6))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .w(px(660.0))
+                    .p(px(22.0))
+                    .rounded(px(R_LG))
+                    .bg(card_background())
+                    .border_1()
+                    .border_color(border_strong())
+                    .shadow(popover_shadow())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(10.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.0))
+                                    .child(icon(Icon::HardDrive, 18.0, accent))
+                                    .child(
+                                        div()
+                                            .text_size(px(16.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(text_primary())
+                                            .child(l.t(
+                                                "Relatório de Diagnóstico da Placa",
+                                                "Board Diagnostic Report",
+                                            )),
+                                    ),
+                            )
+                            .child(wp_badge),
                     )
-                    .height(Length::Fixed(280.0)),
-                )
-                .width(Length::Fill)
-                .padding(10)
-                .style(elevated_card_style),
-                row![
-                    Space::with_width(Length::Fill),
-                    button(text(l.t("Fechar", "Close")).size(type_scale::BODY))
-                        .padding([8, 14])
-                        .style(secondary_button_style)
-                        .on_press(Message::CloseDiagModal),
-                    button(
-                        row![
-                            icon(Icon::Copy, 13, TEXT_PRIMARY),
-                            text(l.t("Copiar JSON", "Copy JSON")).size(type_scale::BODY),
-                        ]
-                        .spacing(6)
-                        .align_y(Alignment::Center),
+                    .child(
+                        div()
+                            .text_size(px(type_scale::CAPTION))
+                            .text_color(text_muted())
+                            .child(format!("{}: {}", l.t("Salvo em", "Saved to"), diag.path.display())),
                     )
-                    .padding([8, 14])
-                    .style(secondary_button_style)
-                    .on_press(Message::CopyDiagJson),
-                    button(
-                        row![
-                            icon(Icon::ExternalLink, 13, contrast_on(accent)),
-                            text(l.t("Abrir Issue no GitHub", "Open GitHub Issue"))
-                                .size(type_scale::BODY)
-                                .font(FONT_MEDIUM),
-                        ]
-                        .spacing(6)
-                        .align_y(Alignment::Center),
+                    .child(
+                        div()
+                            .id("diag-json-scroll")
+                            .w_full()
+                            .h(px(280.0))
+                            .p(px(12.0))
+                            .rounded(px(R_MD))
+                            .bg(bg_base())
+                            .border_1()
+                            .border_color(border_subtle())
+                            .overflow_y_scroll()
+                            .track_scroll(&self.diag_scroll)
+                            .text_size(px(11.0))
+                            .text_color(text_secondary())
+                            .child(diag.json.clone()),
                     )
-                    .padding([8, 14])
-                    .style(primary_button_style(accent))
-                    .on_press(Message::OpenDiagIssueUrl),
-                ]
-                .spacing(10),
-            ]
-            .spacing(SP_MD)
-            .padding(SP_LG),
-        )
-        .width(Length::Fixed(640.0))
-        .style(card_style);
-
-        container(panel)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .style(|_| iced::widget::container::Style {
-                background: Some(iced::Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.65))),
-                ..Default::default()
-            })
-            .into()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(10.0))
+                            .child(
+                                secondary_button("diag-close", l.t("Fechar", "Close"), None)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.diag_output = None;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                secondary_button("diag-copy", l.t("Copiar JSON", "Copy JSON"), Some(Icon::Copy))
+                                    .on_click(cx.listener(|this, _, _, cx| this.copy_diag_json(cx))),
+                            )
+                            .child(
+                                primary_button(
+                                    "diag-issue",
+                                    l.t("Abrir Issue no GitHub", "Open GitHub Issue"),
+                                    Some(Icon::ExternalLink),
+                                    accent,
+                                )
+                                .on_click(cx.listener(|this, _, _, _| this.open_diag_issue_url())),
+                            ),
+                    ),
+            )
     }
 
-    fn menu_action_btn<'a>(
-        &self,
-        ic: Icon,
-        label: &'a str,
-        msg: Message,
-        danger: bool,
-    ) -> Element<'a, Message> {
-        let color = if danger { RED_DANGER } else { TEXT_PRIMARY };
-        let b = button(
-            row![icon(ic, 14, color), text(label).size(type_scale::CAPTION + 1).color(color)]
-                .spacing(9)
-                .align_y(Alignment::Center),
-        )
-        .width(Length::Fill)
-        .padding([7, 10]);
-
-        if danger {
-            b.style(danger_button_style).on_press(msg).into()
+    fn view_toast_overlay(&self, msg: String, is_err: bool, cx: &mut Context<Self>) -> Div {
+        let accent_c = if is_err { red_danger() } else { green_ok() };
+        let ic = if is_err {
+            Icon::AlertTriangle
         } else {
-            b.style(ghost_button_style).on_press(msg).into()
-        }
-    }
+            Icon::Check
+        };
 
-    fn view_toast_overlay<'a>(&self, msg: &'a str, is_err: bool) -> Element<'a, Message> {
-        let accent_c = if is_err { RED_DANGER } else { GREEN_OK };
-        let ic = if is_err { Icon::AlertTriangle } else { Icon::Check };
-
-        let toast = container(
-            row![
-                icon(ic, 15, accent_c),
-                text(msg)
-                    .size(type_scale::BODY)
-                    .font(FONT_MEDIUM)
-                    .color(TEXT_PRIMARY),
-                button(icon(Icon::X, 13, TEXT_SECONDARY))
-                    .padding([3, 6])
-                    .style(ghost_button_style)
-                    .on_press(Message::DismissToast),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center),
-        )
-        .padding([10, 14])
-        .style(toast_style(is_err));
-
-        container(
-            column![
-                Space::with_height(Length::Fill),
-                row![Space::with_width(Length::Fill), toast],
-            ]
-            .padding(20),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        div()
+            .absolute()
+            .bottom(px(20.0))
+            .right(px(24.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .px(px(14.0))
+                    .py(px(10.0))
+                    .rounded(px(R_MD))
+                    .bg(bg_elevated())
+                    .border_1()
+                    .border_color(with_alpha(accent_c, 0.72))
+                    .shadow(popover_shadow())
+                    .child(icon(ic, 15.0, accent_c))
+                    .child(
+                        div()
+                            .text_size(px(type_scale::BODY))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(text_primary())
+                            .child(msg),
+                    )
+                    .child(
+                        icon_button("toast-close", Icon::X, 13.0, text_secondary(), true)
+                            .w(px(24.0))
+                            .h(px(24.0))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toast = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
     }
 }

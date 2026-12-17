@@ -1,262 +1,500 @@
-//! Reusable UI components for OpenMAD-Rust.
+//! Reusable GPUI UI components for OpenMAD-Rust's Obsidian Studio design system.
 
-use crate::app::{KeyPickerTab, Message};
+use crate::app::{KeyPickerTab, OpenMadApp};
 use crate::i18n::Lang;
 use crate::theme::{
-    badge_style, card_style, input_style, pill_style, secondary_button_style, segmented_bar_style,
-    slider_style, tab_button_style, toggler_style, type_scale, with_alpha, FONT_MEDIUM,
-    FONT_SEMIBOLD, SP_LG, SP_MD, SP_SM, SP_XL, SP_XS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    accent_hover, bg_elevated, bg_hover, bg_segment, border_glass_top, border_strong,
+    border_subtle, card_background, card_shadow, contrast_on, font_inter, glow_shadow,
+    primary_button_bg, red_danger, text_muted, text_primary, text_secondary, type_scale,
+    with_alpha, R_LG, R_MD, R_SM,
 };
 use crate::ui::icons::{icon, Icon};
-use iced::widget::{button, column, container, row, slider, text, text_input, toggler, Column, Row, Space};
-use iced::{Alignment, Color, Element, Length};
+use crate::widgets::text_input::TextInput;
+use gpui::{
+    AnyElement, Context, Div, Entity, FontWeight, Hsla, SharedString, Stateful, Styled, Window,
+    div, hsla, prelude::*, px,
+};
 use openmad_core::keycodes::{KEYBOARD_PICKER_CODES, LAYER_PICKER_CODES, SYSTEM_PICKER_CODES};
 
-pub fn card<'a>(
+pub fn card(
     title: impl Into<String>,
     desc: Option<String>,
-    actions: Option<Element<'a, Message>>,
-    body: Element<'a, Message>,
-) -> Element<'a, Message> {
-    let title_str = title.into();
-    let mut header_left = column![
-        text(title_str)
-            .size(type_scale::HEADING)
-            .font(FONT_SEMIBOLD)
-            .color(TEXT_PRIMARY),
-    ]
-    .spacing(3);
+    actions: Option<AnyElement>,
+    body: AnyElement,
+) -> Div {
+    let mut header_left = div()
+        .flex()
+        .flex_col()
+        .gap(px(3.0))
+        .flex_1()
+        .min_w(px(0.0))
+        .child(
+            div()
+                .text_size(px(type_scale::HEADING))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(text_primary())
+                .child(title.into()),
+        );
     if let Some(d) = desc {
-        header_left = header_left.push(
-            text(d)
-                .size(type_scale::CAPTION + 1)
-                .color(TEXT_MUTED),
+        header_left = header_left.child(
+            div()
+                .text_size(px(type_scale::CAPTION))
+                .text_color(text_muted())
+                .child(d),
         );
     }
 
-    let header_left = header_left.width(Length::Fill);
-    let mut header_row = row![header_left]
-        .spacing(SP_MD)
-        .align_y(Alignment::Center);
+    let mut header_row = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .w_full()
+        .child(header_left);
+
     if let Some(act) = actions {
-        header_row = header_row.push(act);
+        header_row = header_row.child(div().flex().items_center().gap(px(8.0)).flex_shrink_0().child(act));
     }
 
-    container(
-        column![header_row, body]
-            .spacing(SP_MD)
-            .padding(SP_LG),
-    )
-    .width(Length::Fill)
-    .style(card_style)
-    .into()
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .w_full()
+        .p(px(18.0))
+        .rounded(px(R_LG))
+        .bg(card_background())
+        .border_1()
+        .border_color(border_glass_top())
+        .shadow(card_shadow())
+        .font_family(font_inter())
+        .child(header_row)
+        .child(body)
 }
 
-pub fn slider_row<'a>(
+pub fn elevated_box() -> Div {
+    div()
+        .rounded(px(R_MD))
+        .bg(bg_elevated())
+        .border_1()
+        .border_color(border_subtle())
+}
+
+pub fn badge(label: impl Into<String>, color: Hsla) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .px(px(10.0))
+        .py(px(3.5))
+        .rounded(px(999.0))
+        .bg(with_alpha(color, 0.14))
+        .border_1()
+        .border_color(with_alpha(color, 0.36))
+        .text_size(px(type_scale::CAPTION - 0.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(color)
+        .whitespace_nowrap()
+        .child(label.into())
+}
+
+pub fn primary_button(
+    id: impl Into<SharedString>,
     label: impl Into<String>,
-    range: std::ops::RangeInclusive<f32>,
-    value: f32,
-    step: f32,
-    value_label: impl Into<String>,
-    accent: Color,
-    on_change: impl Fn(f32) -> Message + 'a,
-) -> Element<'a, Message> {
-    let min = *range.start();
-    let max = *range.end();
-    let dec_val = (value - step).max(min);
-    let inc_val = (value + step).min(max);
+    ic: Option<Icon>,
+    accent: Hsla,
+) -> Stateful<Div> {
+    let fg = contrast_on(accent);
+    let mut btn = div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .px(px(13.0))
+        .h(px(32.0))
+        .rounded(px(R_SM))
+        .bg(primary_button_bg(accent))
+        .border_1()
+        .border_color(with_alpha(accent_hover(accent), 0.7))
+        .shadow(glow_shadow(accent, px(12.0)))
+        .text_size(px(type_scale::CAPTION + 1.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(fg)
+        .cursor_pointer()
+        .whitespace_nowrap()
+        .hover(move |h| h.bg(accent_hover(accent)));
 
-    let dec_msg = on_change(dec_val);
-    let inc_msg = on_change(inc_val);
-
-    row![
-        text(label.into())
-            .size(type_scale::BODY)
-            .font(FONT_MEDIUM)
-            .color(TEXT_SECONDARY)
-            .width(Length::Fixed(165.0)),
-        slider(range, value, on_change)
-            .step(step)
-            .style(slider_style(accent))
-            .width(Length::Fill),
-        container(
-            text(value_label.into())
-                .size(type_scale::CAPTION + 1)
-                .font(FONT_MEDIUM)
-                .color(TEXT_PRIMARY),
-        )
-        .padding([4, 9])
-        .width(Length::Fixed(74.0))
-        .align_x(Alignment::Center)
-        .style(pill_style),
-        button(icon(Icon::Minus, 12, TEXT_SECONDARY))
-            .padding([5, 7])
-            .style(secondary_button_style)
-            .on_press(dec_msg),
-        button(icon(Icon::Plus, 12, TEXT_SECONDARY))
-            .padding([5, 7])
-            .style(secondary_button_style)
-            .on_press(inc_msg),
-    ]
-    .spacing(SP_SM)
-    .align_y(Alignment::Center)
-    .into()
+    if let Some(i) = ic {
+        btn = btn.child(icon(i, 13.5, fg));
+    }
+    btn.child(label.into())
 }
 
-pub fn toggle_row<'a>(
+pub fn secondary_button(
+    id: impl Into<SharedString>,
+    label: impl Into<String>,
+    ic: Option<Icon>,
+) -> Stateful<Div> {
+    let mut btn = div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .px(px(11.0))
+        .h(px(30.0))
+        .rounded(px(R_SM))
+        .bg(bg_elevated())
+        .border_1()
+        .border_color(border_subtle())
+        .text_size(px(type_scale::CAPTION + 0.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(text_primary())
+        .cursor_pointer()
+        .whitespace_nowrap()
+        .hover(|h| h.bg(bg_hover()).border_color(border_strong()));
+
+    if let Some(i) = ic {
+        btn = btn.child(icon(i, 13.0, text_secondary()));
+    }
+    btn.child(label.into())
+}
+
+pub fn compact_chip_button(
+    id: impl Into<SharedString>,
+    label: impl Into<String>,
+    active: bool,
+    accent: Hsla,
+) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(px(9.0))
+        .h(px(26.0))
+        .rounded(px(R_SM))
+        .bg(if active { accent } else { bg_elevated() })
+        .border_1()
+        .border_color(if active { accent } else { border_subtle() })
+        .text_size(px(type_scale::CAPTION - 0.5))
+        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+        .text_color(if active { contrast_on(accent) } else { text_secondary() })
+        .cursor_pointer()
+        .whitespace_nowrap()
+        .when(!active, |el| {
+            el.hover(|h| {
+                h.bg(bg_hover())
+                    .border_color(border_strong())
+                    .text_color(text_primary())
+            })
+        })
+        .child(label.into())
+}
+
+pub fn danger_button(
+    id: impl Into<SharedString>,
+    label: impl Into<String>,
+    ic: Option<Icon>,
+) -> Stateful<Div> {
+    let mut btn = div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .px(px(12.0))
+        .h(px(30.0))
+        .rounded(px(R_SM))
+        .bg(with_alpha(red_danger(), 0.14))
+        .border_1()
+        .border_color(with_alpha(red_danger(), 0.38))
+        .text_size(px(type_scale::CAPTION + 0.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(red_danger())
+        .cursor_pointer()
+        .whitespace_nowrap()
+        .hover(|h| h.bg(with_alpha(red_danger(), 0.25)));
+
+    if let Some(i) = ic {
+        btn = btn.child(icon(i, 13.0, red_danger()));
+    }
+    btn.child(label.into())
+}
+
+pub fn icon_button(
+    id: impl Into<SharedString>,
+    ic: Icon,
+    size: f32,
+    color: Hsla,
+    subtle: bool,
+) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(30.0))
+        .h(px(30.0))
+        .rounded(px(R_SM))
+        .bg(if subtle { hsla(0.0, 0.0, 0.0, 0.0) } else { bg_elevated() })
+        .border_1()
+        .border_color(if subtle { hsla(0.0, 0.0, 0.0, 0.0) } else { border_subtle() })
+        .cursor_pointer()
+        .hover(|h| h.bg(bg_hover()).border_color(border_strong()))
+        .child(icon(ic, size, color))
+}
+
+pub fn toggle_switch(
+    id: impl Into<SharedString>,
+    value: bool,
+    accent: Hsla,
+    on_toggle: impl Fn(bool, &mut Window, &mut gpui::App) + 'static,
+) -> Stateful<Div> {
+    let knob = div()
+        .w(px(16.0))
+        .h(px(16.0))
+        .rounded(px(999.0))
+        .bg(if value {
+            contrast_on(accent)
+        } else {
+            text_primary()
+        });
+
+    div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .when(value, |el| el.justify_end())
+        .when(!value, |el| el.justify_start())
+        .w(px(40.0))
+        .h(px(22.0))
+        .px(px(2.5))
+        .rounded(px(999.0))
+        .bg(if value { accent } else { bg_elevated() })
+        .border_1()
+        .border_color(if value { accent } else { border_strong() })
+        .cursor_pointer()
+        .hover(move |h| {
+            h.bg(if value {
+                accent_hover(accent)
+            } else {
+                bg_hover()
+            })
+        })
+        .on_click(move |_, window, cx| on_toggle(!value, window, cx))
+        .child(knob)
+}
+
+pub fn toggle_row(
+    id: impl Into<SharedString>,
     label: impl Into<String>,
     desc: Option<String>,
     value: bool,
-    accent: Color,
-    on_toggle: impl Fn(bool) -> Message + 'a,
-) -> Element<'a, Message> {
-    let mut left = column![
-        text(label.into())
-            .size(type_scale::BODY)
-            .font(FONT_MEDIUM)
-            .color(TEXT_PRIMARY),
-    ]
-    .spacing(2)
-    .width(Length::Fill);
-
+    accent: Hsla,
+    on_toggle: impl Fn(bool, &mut Window, &mut gpui::App) + 'static,
+) -> Div {
+    let mut left = div()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .flex_1()
+        .min_w(px(0.0))
+        .child(
+            div()
+                .text_size(px(type_scale::BODY))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(text_primary())
+                .child(label.into()),
+        );
     if let Some(d) = desc {
-        left = left.push(
-            text(d)
-                .size(type_scale::CAPTION)
-                .color(TEXT_MUTED),
+        left = left.child(
+            div()
+                .text_size(px(type_scale::CAPTION))
+                .text_color(text_muted())
+                .child(d),
         );
     }
 
-    row![
-        left,
-        toggler(value)
-            .style(toggler_style(accent))
-            .on_toggle(on_toggle),
-    ]
-    .spacing(SP_MD)
-    .align_y(Alignment::Center)
-    .into()
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(14.0))
+        .w_full()
+        .child(left)
+        .child(toggle_switch(id, value, accent, on_toggle))
 }
 
-pub fn segmented<'a, T: Copy + PartialEq + 'a>(
-    items: &[(T, &'a str)],
+pub fn segmented<T: Copy + PartialEq + 'static>(
+    id_prefix: &'static str,
+    items: &[(T, &'static str)],
     active: T,
-    accent: Color,
-    on_select: impl Fn(T) -> Message + 'a,
-) -> Element<'a, Message> {
-    let mut r = Row::new().spacing(SP_XS);
-    for &(val, lbl) in items {
-        r = r.push(
-            button(
-                text(lbl)
-                    .size(type_scale::CAPTION + 1)
-                    .font(if active == val { FONT_SEMIBOLD } else { FONT_MEDIUM }),
-            )
-            .padding([6, 12])
-            .style(tab_button_style(active == val, accent))
-            .on_press(on_select(val)),
+    accent: Hsla,
+    on_select: impl Fn(T, &mut Window, &mut gpui::App) + 'static + Clone,
+) -> Div {
+    let mut bar = div()
+        .flex()
+        .items_center()
+        .gap(px(3.0))
+        .p(px(3.5))
+        .rounded(px(R_MD))
+        .bg(bg_segment())
+        .border_1()
+        .border_color(border_subtle());
+
+    for (idx, &(val, lbl)) in items.iter().enumerate() {
+        let is_active = active == val;
+        let cb = on_select.clone();
+        bar = bar.child(
+            div()
+                .id(SharedString::from(format!("{id_prefix}-{idx}")))
+                .px(px(12.0))
+                .py(px(5.5))
+                .rounded(px(R_SM))
+                .bg(if is_active {
+                    accent
+                } else {
+                    hsla(0.0, 0.0, 0.0, 0.0)
+                })
+                .text_size(px(type_scale::CAPTION + 0.5))
+                .font_weight(if is_active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .text_color(if is_active {
+                    contrast_on(accent)
+                } else {
+                    text_secondary()
+                })
+                .cursor_pointer()
+                .whitespace_nowrap()
+                .when(!is_active, |el| {
+                    el.hover(|h| h.bg(bg_elevated()).text_color(text_primary()))
+                })
+                .on_click(move |_, window, cx| cb(val, window, cx))
+                .child(lbl),
         );
     }
-    container(r).padding(SP_XS).style(segmented_bar_style).into()
+
+    bar
 }
 
-pub fn badge<'a>(label: impl Into<String>, color: Color) -> Element<'a, Message> {
-    container(
-        text(label.into())
-            .size(type_scale::CAPTION)
-            .font(FONT_MEDIUM)
-            .color(color),
-    )
-    .padding([4, 10])
-    .style(badge_style(color))
-    .into()
+pub fn dropdown_trigger(
+    id: impl Into<SharedString>,
+    label: impl Into<String>,
+    min_w: f32,
+) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .min_w(px(min_w))
+        .h(px(31.0))
+        .px(px(11.0))
+        .rounded(px(R_SM))
+        .bg(bg_elevated())
+        .border_1()
+        .border_color(border_subtle())
+        .text_size(px(type_scale::CAPTION + 1.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(text_primary())
+        .cursor_pointer()
+        .hover(|h| h.bg(bg_hover()).border_color(border_strong()))
+        .child(div().whitespace_nowrap().child(label.into()))
+        .child(icon(Icon::ChevronDown, 13.0, text_secondary()))
 }
 
-pub fn empty_state<'a>(
+pub fn empty_state(
     ic: Icon,
     title: impl Into<String>,
     body: impl Into<String>,
-    extra: Option<Element<'a, Message>>,
-    cta: Option<Element<'a, Message>>,
-    accent: Color,
-) -> Element<'a, Message> {
-    let icon_wrap = container(icon(ic, 28, accent))
-        .padding(14)
-        .style(move |_| iced::widget::container::Style {
-            background: Some(iced::Background::Color(with_alpha(accent, 0.12))),
-            border: iced::Border {
-                color: with_alpha(accent, 0.32),
-                width: 1.0,
-                radius: 999.0.into(),
-            },
-            ..Default::default()
-        });
+    extra: Option<AnyElement>,
+    accent: Hsla,
+) -> Div {
+    let icon_wrap = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(56.0))
+        .h(px(56.0))
+        .rounded(px(999.0))
+        .bg(with_alpha(accent, 0.12))
+        .border_1()
+        .border_color(with_alpha(accent, 0.34))
+        .child(icon(ic, 26.0, accent));
 
-    let mut col = column![
-        icon_wrap,
-        text(title.into())
-            .size(type_scale::TITLE - 2)
-            .font(FONT_SEMIBOLD)
-            .color(TEXT_PRIMARY),
-        text(body.into())
-            .size(type_scale::BODY)
-            .color(TEXT_SECONDARY),
-    ]
-    .spacing(SP_SM)
-    .align_x(Alignment::Center);
+    let mut col = div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(10.0))
+        .w_full()
+        .py(px(28.0))
+        .px(px(24.0))
+        .rounded(px(R_LG))
+        .bg(card_background())
+        .border_1()
+        .border_color(border_glass_top())
+        .shadow(card_shadow())
+        .child(icon_wrap)
+        .child(
+            div()
+                .text_size(px(16.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(text_primary())
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .text_size(px(type_scale::BODY))
+                .text_color(text_secondary())
+                .child(body.into()),
+        );
 
     if let Some(ex) = extra {
-        col = col.push(ex);
+        col = col.child(ex);
     }
-    if let Some(btn) = cta {
-        col = col.push(Space::with_height(Length::Fixed(4.0)));
-        col = col.push(btn);
-    }
-
-    container(col)
-        .width(Length::Fill)
-        .padding(SP_XL)
-        .center_x(Length::Fill)
-        .style(card_style)
-        .into()
+    col
 }
 
-pub fn keycode_picker<'a>(
+pub fn keycode_picker(
     lang: Lang,
     pick_tab: KeyPickerTab,
-    search: &'a str,
-    accent: Color,
-    on_tab: fn(KeyPickerTab) -> Message,
-    on_search: fn(String) -> Message,
-    on_pick: fn(u16) -> Message,
-) -> Element<'a, Message> {
+    search_input: &Entity<TextInput>,
+    search_text: &str,
+    accent: Hsla,
+    cx: &mut Context<OpenMadApp>,
+) -> Div {
     let pick_items = [
         (KeyPickerTab::Keyboard, lang.t("Teclas Padrão", "Keyboard")),
         (KeyPickerTab::System, lang.t("Sistema / Mídia", "System / Media")),
         (KeyPickerTab::Macro, "Macros"),
         (KeyPickerTab::Layer, lang.t("Camadas (Fn)", "Layers (Fn)")),
     ];
-    let pick_seg = segmented(&pick_items, pick_tab, accent, on_tab);
 
-    let search_box = row![
-        icon(Icon::Search, 14, TEXT_MUTED),
-        text_input(
-            lang.t(
-                "Buscar tecla (ex: Enter, KP7, Vol, F12)…",
-                "Search keycode (e.g. Enter, KP7, Vol, F12)…",
-            ),
-            search,
-        )
-        .on_input(on_search)
-        .padding([6, 10])
-        .size(type_scale::CAPTION + 1)
-        .style(input_style(accent)),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center)
-    .width(Length::Fixed(270.0));
+    let app_entity = cx.entity().clone();
+    let pick_seg = segmented("kc-tab", &pick_items, pick_tab, accent, move |tab, _, cx| {
+        app_entity.update(cx, |this, cx| {
+            this.pick_tab = tab;
+            cx.notify();
+        });
+    });
 
-    let q = search.trim().to_lowercase();
+    let search_box = div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .w(px(270.0))
+        .child(icon(Icon::Search, 14.0, text_muted()))
+        .child(div().flex_1().child(search_input.clone()));
+
+    let q = search_text.trim().to_lowercase();
     let all_codes: Vec<(u16, String)> = match pick_tab {
         KeyPickerTab::Keyboard => KEYBOARD_PICKER_CODES
             .iter()
@@ -282,46 +520,75 @@ pub fn keycode_picker<'a>(
             .collect()
     };
 
-    let mut grid = Column::new().spacing(6);
+    let mut grid = div().flex().flex_col().gap(px(6.0)).w_full();
     if codes.is_empty() {
-        grid = grid.push(
-            text(lang.t(
-                "Nenhuma tecla encontrada para esta busca.",
-                "No keycodes match your search.",
-            ))
-            .size(type_scale::BODY)
-            .color(TEXT_MUTED),
+        grid = grid.child(
+            div()
+                .py(px(12.0))
+                .text_size(px(type_scale::BODY))
+                .text_color(text_muted())
+                .child(lang.t(
+                    "Nenhuma tecla encontrada para esta busca.",
+                    "No keycodes match your search.",
+                )),
         );
     } else {
         const COLS: usize = 10;
-        for chunk in codes.chunks(COLS) {
-            let mut r = Row::new().spacing(6);
-            for (kc, label) in chunk {
-                r = r.push(
-                    button(
-                        text(label.clone())
-                            .size(type_scale::CAPTION)
-                            .font(FONT_MEDIUM),
-                    )
-                    .width(Length::Fill)
-                    .padding([7, 6])
-                    .style(secondary_button_style)
-                    .on_press(on_pick(*kc)),
+        for (row_idx, chunk) in codes.chunks(COLS).enumerate() {
+            let mut r = div().flex().items_center().gap(px(6.0)).w_full();
+            for (col_idx, (kc, label)) in chunk.iter().enumerate() {
+                let kc_val = *kc;
+                let app_ent = cx.entity().clone();
+                r = r.child(
+                    div()
+                        .id(SharedString::from(format!("kc-{row_idx}-{col_idx}-{kc_val}")))
+                        .flex_1()
+                        .h(px(30.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .px(px(4.0))
+                        .rounded(px(R_SM))
+                        .bg(bg_elevated())
+                        .border_1()
+                        .border_color(border_subtle())
+                        .text_size(px(type_scale::CAPTION - 0.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(text_primary())
+                        .cursor_pointer()
+                        .hover(move |h| {
+                            h.bg(with_alpha(accent, 0.22))
+                                .border_color(with_alpha(accent, 0.7))
+                        })
+                        .on_click(move |_, _, cx| {
+                            app_ent.update(cx, |this, cx| {
+                                this.on_keycode_picked(kc_val, cx);
+                            });
+                        })
+                        .child(label.clone()),
                 );
             }
             for _ in chunk.len()..COLS {
-                r = r.push(Space::with_width(Length::Fill));
+                r = r.child(div().flex_1());
             }
-            grid = grid.push(r);
+            grid = grid.child(r);
         }
     }
 
-    column![
-        row![pick_seg, Space::with_width(Length::Fill), search_box]
-            .spacing(SP_SM)
-            .align_y(Alignment::Center),
-        grid,
-    ]
-    .spacing(SP_MD)
-    .into()
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .w_full()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .w_full()
+                .child(pick_seg)
+                .child(search_box),
+        )
+        .child(grid)
 }

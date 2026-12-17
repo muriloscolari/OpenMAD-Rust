@@ -9,8 +9,10 @@ mod ui;
 mod widgets;
 
 use app::OpenMadApp;
+use gpui::{
+    App, Bounds, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size,
+};
 use i18n::Lang;
-use iced::Size;
 use icon::generate_app_icon_rgba;
 use openmad_core::device::Mad68;
 use openmad_core::devices::UnlockedBoards;
@@ -21,12 +23,8 @@ use openmad_core::sampler::{DeviceCommand, SamplerHandle};
 use openmad_core::settings::AppSettings;
 use openmad_core::switcher::SwitcherConfig;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use theme::{
-    app_theme, FONT_INTER, INTER_MEDIUM_BYTES, INTER_REGULAR_BYTES, INTER_SEMIBOLD_BYTES,
-    LUCIDE_FONT_BYTES,
-};
 use tray::{TrayAction, TrayHandle, TrayMenuState};
 
 static RELAUNCH_MINIMIZED: AtomicBool = AtomicBool::new(false);
@@ -39,9 +37,9 @@ pub fn request_relaunch_minimized(active_profile: Option<&str>) {
     RELAUNCH_MINIMIZED.store(true, Ordering::SeqCst);
 }
 
-pub fn load_window_icon() -> Option<iced::window::Icon> {
+fn load_window_icon_rgba() -> Option<Arc<image::RgbaImage>> {
     let rgba = generate_app_icon_rgba(256);
-    iced::window::icon::from_rgba(rgba, 256, 256).ok()
+    image::RgbaImage::from_raw(256, 256, rgba).map(Arc::new)
 }
 
 #[cfg(target_os = "linux")]
@@ -64,7 +62,10 @@ fn install_linux_desktop_entry() {
         if let Some(buf) = image::RgbaImage::from_raw(256, 256, rgba) {
             let mut png_bytes = Vec::new();
             if image::DynamicImage::ImageRgba8(buf)
-                .write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+                .write_to(
+                    &mut std::io::Cursor::new(&mut png_bytes),
+                    image::ImageFormat::Png,
+                )
                 .is_ok()
             {
                 let _ = std::fs::create_dir_all(&icon_dir);
@@ -115,35 +116,18 @@ fn install_linux_desktop_entry() {
     }
 }
 
-pub fn window_settings() -> iced::window::Settings {
-    #[allow(unused_mut)]
-    let mut settings = iced::window::Settings {
-        size: Size::new(1240.0, 820.0),
-        icon: load_window_icon(),
-        exit_on_close_request: false,
-        ..Default::default()
-    };
-    #[cfg(target_os = "linux")]
-    {
-        settings.platform_specific = iced::window::settings::PlatformSpecific {
-            application_id: "openmad".to_string(),
-            ..Default::default()
-        };
-    }
-    settings
-}
-
 fn try_cli_command() -> Option<i32> {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "OpenMAD-Rust v{}\n\
+            "OpenMAD-Rust v{} (GPUI)\n\
              Usage: openmad [OPTIONS]\n\n\
              Options:\n  \
                --minimized, --tray          Start minimized to system tray\n  \
                --list-profiles              Print saved profile names and exit\n  \
                --apply-profile <NAME>       Apply a profile to RAM and exit\n  \
-               --screenshot=<SCREEN>        Capture UI screenshot and exit",
+               --section=<SECTION>          Open directly on a section (lighting, performance, remap, ...)\n  \
+               --demo                       Show interactive keyboard stage even without USB hardware",
             env!("CARGO_PKG_VERSION")
         );
         return Some(0);
@@ -226,7 +210,7 @@ fn relaunch_self(minimized: bool, active_profile: Option<&str>) {
 }
 
 /// Pure headless tray + driver + app-switcher daemon for `--minimized`.
-/// Avoids initializing `iced`, `wgpu`, Vulkan/Mesa GPU drivers, fonts, and the async executor.
+/// Avoids initializing GPUI, Vulkan/D3D11 GPU drivers, fonts, and windowing resources.
 fn run_tray_daemon() {
     let profiles = list_profiles(&profile_dir());
     let settings = AppSettings::load(&settings_path());
@@ -330,7 +314,7 @@ fn run_tray_daemon() {
     }
 }
 
-fn main() -> iced::Result {
+fn main() {
     if let Some(code) = try_cli_command() {
         std::process::exit(code);
     }
@@ -342,23 +326,42 @@ fn main() -> iced::Result {
     let has_screenshot = std::env::args().any(|a| a.starts_with("--screenshot="));
     if start_minimized && !has_screenshot {
         run_tray_daemon();
-        return Ok(());
+        return;
     }
 
-    let res = iced::daemon(OpenMadApp::title, OpenMadApp::update, OpenMadApp::view)
-        .font(INTER_REGULAR_BYTES)
-        .font(INTER_MEDIUM_BYTES)
-        .font(INTER_SEMIBOLD_BYTES)
-        .font(LUCIDE_FONT_BYTES)
-        .default_font(FONT_INTER)
-        .theme(|_, _| app_theme())
-        .subscription(OpenMadApp::subscription)
-        .run_with(OpenMadApp::new);
+    gpui_platform::application()
+        .with_quit_mode(QuitMode::Explicit)
+        .run(|cx: &mut App| {
+            theme::register_fonts(cx);
+
+            let bounds = Bounds::centered(None, size(px(1260.0), px(840.0)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("OpenMAD-Rust".into()),
+                    ..Default::default()
+                }),
+                window_min_size: Some(size(px(980.0), px(680.0))),
+                app_id: Some("openmad".to_string()),
+                icon: load_window_icon_rgba(),
+                ..Default::default()
+            };
+
+            let opening = cx.open_window(options, |window, cx| {
+                cx.new(|cx| OpenMadApp::new(window, cx))
+            });
+            cx.spawn(async move |cx| {
+                if let Err(err) = opening.await {
+                    eprintln!("Failed to open GPUI window: {err:?}");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
+            cx.activate(true);
+        });
 
     if RELAUNCH_MINIMIZED.swap(false, Ordering::SeqCst) {
         let prof = RELAUNCH_PROFILE.lock().ok().and_then(|mut g| g.take());
         relaunch_self(true, prof.as_deref());
     }
-
-    res
 }

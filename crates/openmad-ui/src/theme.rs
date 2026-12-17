@@ -1,8 +1,7 @@
-//! Obsidian Studio dark design system, Inter typography, Lucide icon font, and dynamic keyboard accent.
+//! Refined dark design tokens (Hallmark-disciplined surface ladder, Inter typography, Lucide icons, and restrained dynamic accent).
 
 use gpui::{
-    App, BoxShadow, Hsla, Pixels, Rgba, SharedString, hsla, linear_color_stop, linear_gradient,
-    point, px, rgba,
+    App, BoxShadow, Hsla, Rgba, SharedString, hsla, point, px, rgba,
 };
 use std::borrow::Cow;
 
@@ -35,14 +34,15 @@ pub fn font_lucide() -> SharedString {
 pub mod type_scale {
     pub const DISPLAY: f32 = 30.0;
     pub const TITLE: f32 = 18.0;
-    pub const HEADING: f32 = 14.0;
+    pub const HEADING: f32 = 14.5;
     pub const BODY: f32 = 13.0;
     pub const CAPTION: f32 = 11.5;
 }
 
+// Concentric radii (outer = inner + padding)
 pub const R_SM: f32 = 7.0;
 pub const R_MD: f32 = 10.0;
-pub const R_LG: f32 = 14.0;
+pub const R_LG: f32 = 13.0;
 
 #[inline]
 pub fn rgb8(r: u8, g: u8, b: u8) -> Hsla {
@@ -88,72 +88,80 @@ pub fn mix_hsla(a: Hsla, b: Hsla, t: f32) -> Hsla {
     .into()
 }
 
-// Refined Obsidian Studio palette
+// Dark surface ladder (+2.5–3% lightness per step, subtle slate-cool chroma, never pure #000/#fff)
 pub fn bg_base() -> Hsla {
-    rgb8(9, 10, 14) // #090A0E
+    rgb8(13, 14, 18) // #0D0E12 — canvas paper
 }
 pub fn bg_sidebar() -> Hsla {
-    rgb8(13, 14, 20) // #0D0E14
+    rgb8(16, 18, 23) // #101217 — persistent chrome
 }
 pub fn bg_header() -> Hsla {
-    rgb8(11, 12, 18) // #0B0C12
+    rgb8(15, 17, 22) // #0F1116 — top bar
 }
 pub fn bg_surface() -> Hsla {
-    rgb8(19, 20, 28) // #13141C
+    rgb8(21, 23, 30) // #15171E — card surface (lighter than canvas)
 }
-pub fn bg_surface_top() -> Hsla {
-    rgb8(23, 25, 34) // #171922
+pub fn bg_well() -> Hsla {
+    rgb8(27, 30, 39) // #1B1E27 — tinted well inside cards (no double border)
 }
 pub fn bg_elevated() -> Hsla {
-    rgb8(27, 29, 39) // #1B1D27
+    rgb8(31, 34, 44) // #1F222C — interactive control / popover surface
 }
 pub fn bg_hover() -> Hsla {
-    rgb8(36, 39, 52) // #242734
+    rgb8(40, 44, 56) // #282C38 — hover step
+}
+pub fn bg_active() -> Hsla {
+    rgb8(25, 28, 36) // #191C24 — active/pressed step
 }
 pub fn bg_segment() -> Hsla {
-    rgb8(13, 14, 20) // #0D0E14
+    rgb8(15, 17, 22) // #0F1116 — recessed segmented track
 }
 pub fn bg_input() -> Hsla {
-    rgb8(11, 12, 17) // #0B0C11
+    rgb8(14, 15, 20) // #0E0F14 — text field interior
 }
 
+// Hairline rules that survive cleanly on dark paper & cards
 pub fn border_subtle() -> Hsla {
-    rgba8(255, 255, 255, 0.07)
+    rgba8(232, 236, 248, 0.08)
 }
-pub fn border_glass_top() -> Hsla {
-    rgba8(255, 255, 255, 0.12)
+pub fn border_card() -> Hsla {
+    rgba8(232, 236, 248, 0.095)
+}
+pub fn border_field() -> Hsla {
+    rgba8(232, 236, 248, 0.14)
 }
 pub fn border_strong() -> Hsla {
-    rgba8(255, 255, 255, 0.18)
+    rgba8(232, 236, 248, 0.22)
 }
 
+// Soft off-white ink hierarchy (never harsh #FFFFFF for running body text)
 pub fn text_primary() -> Hsla {
-    rgb8(244, 245, 249) // #F4F5F9
+    rgb8(236, 238, 244) // #ECEEF4
 }
 pub fn text_secondary() -> Hsla {
-    rgb8(168, 172, 186) // #A8ACBA
+    rgb8(164, 169, 184) // #A4A9B8
 }
 pub fn text_muted() -> Hsla {
-    rgb8(112, 116, 134) // #707486
+    rgb8(116, 121, 138) // #74798A
 }
 
 pub fn accent_blue() -> Hsla {
-    rgb8(10, 132, 255) // #0A84FF
+    rgb8(42, 138, 246) // restrained high-legibility blue
 }
 pub fn green_ok() -> Hsla {
-    rgb8(48, 209, 88) // #30D158
+    rgb8(54, 198, 102)
 }
 pub fn amber_warn() -> Hsla {
-    rgb8(255, 159, 10) // #FF9F0A
+    rgb8(242, 162, 34)
 }
 pub fn red_danger() -> Hsla {
-    rgb8(255, 69, 58) // #FF453A
+    rgb8(239, 83, 80)
 }
 pub fn cyan_rt() -> Hsla {
-    rgb8(100, 210, 255) // #64D2FF
+    rgb8(96, 198, 240)
 }
 
-/// Derives a crisp dark-mode UI accent color from the keyboard's active RGB color.
+/// Derives a calm, readable dark-mode UI accent color from the keyboard's active RGB color.
 pub fn dynamic_accent(rgb: [u8; 3]) -> Hsla {
     let r = rgb[0] as f32 / 255.0;
     let g = rgb[1] as f32 / 255.0;
@@ -167,113 +175,77 @@ pub fn dynamic_accent(rgb: [u8; 3]) -> Hsla {
     }
 
     if max - min < 0.08 && lum > 0.75 {
-        return Rgba {
-            r: 0.36,
-            g: 0.68,
-            b: 1.0,
-            a: 1.0,
-        }
-        .into();
+        return accent_blue();
     }
 
-    let boost = if lum < 0.30 {
-        (0.42 / lum.max(0.08)).min(2.2)
+    // Lift very dark keyboard colors and gently tame overly harsh neon chroma on dark UI
+    let boost = if lum < 0.32 {
+        (0.46 / lum.max(0.08)).min(2.1)
     } else {
         1.0
     };
-    Rgba {
-        r: (r * boost).clamp(0.14, 1.0),
-        g: (g * boost).clamp(0.14, 1.0),
-        b: (b * boost).clamp(0.14, 1.0),
+    let lifted: Hsla = Rgba {
+        r: (r * boost).clamp(0.14, 0.96),
+        g: (g * boost).clamp(0.14, 0.96),
+        b: (b * boost).clamp(0.14, 0.96),
         a: 1.0,
     }
-    .into()
+    .into();
+    Hsla {
+        s: (lifted.s * 0.86).clamp(0.25, 0.82),
+        l: lifted.l.clamp(0.44, 0.64),
+        ..lifted
+    }
 }
 
 pub fn accent_hover(c: Hsla) -> Hsla {
-    let r: Rgba = c.into();
-    Rgba {
-        r: (r.r + (1.0 - r.r) * 0.16).min(1.0),
-        g: (r.g + (1.0 - r.g) * 0.16).min(1.0),
-        b: (r.b + (1.0 - r.b) * 0.16).min(1.0),
-        a: r.a,
+    Hsla {
+        l: (c.l + 0.06).min(0.76),
+        ..c
     }
-    .into()
+}
+
+pub fn accent_pressed(c: Hsla) -> Hsla {
+    Hsla {
+        l: (c.l - 0.06).max(0.26),
+        ..c
+    }
 }
 
 pub fn accent_deep(c: Hsla) -> Hsla {
-    let r: Rgba = c.into();
-    Rgba {
-        r: (r.r * 0.78).clamp(0.0, 1.0),
-        g: (r.g * 0.78).clamp(0.0, 1.0),
-        b: (r.b * 0.78).clamp(0.0, 1.0),
-        a: r.a,
+    Hsla {
+        l: (c.l - 0.10).max(0.22),
+        ..c
     }
-    .into()
 }
 
-/// Returns dark or white text for maximum legibility on a solid accent button.
+/// Returns dark or near-white ink for >= 4.5:1 contrast on a filled accent control.
 pub fn contrast_on(c: Hsla) -> Hsla {
     let r: Rgba = c.into();
     let lum = 0.2126 * r.r + 0.7152 * r.g + 0.0722 * r.b;
-    if lum > 0.60 {
-        rgb8(14, 15, 20)
+    if lum > 0.50 {
+        rgb8(14, 16, 21)
     } else {
-        hsla(0.0, 0.0, 1.0, 1.0)
+        hsla(0.0, 0.0, 0.98, 1.0)
     }
 }
 
-pub fn card_background() -> gpui::Background {
-    linear_gradient(
-        180.0,
-        linear_color_stop(bg_surface_top(), 0.0),
-        linear_color_stop(bg_surface(), 1.0),
-    )
-}
-
-pub fn primary_button_bg(accent: Hsla) -> gpui::Background {
-    linear_gradient(
-        180.0,
-        linear_color_stop(accent_hover(accent), 0.0),
-        linear_color_stop(accent, 1.0),
-    )
-}
-
-pub fn card_shadow() -> Vec<BoxShadow> {
-    vec![BoxShadow {
-        color: rgba(0x00000048).into(),
-        offset: point(px(0.0), px(8.0)),
-        blur_radius: px(24.0),
-        spread_radius: px(-2.0),
-        inset: false,
-    }]
-}
-
+/// Floating shadow reserved strictly for true overlays (popovers, modals, toasts).
 pub fn popover_shadow() -> Vec<BoxShadow> {
     vec![
         BoxShadow {
-            color: rgba(0x00000099).into(),
-            offset: point(px(0.0), px(14.0)),
-            blur_radius: px(36.0),
+            color: rgba(0x0000008c).into(),
+            offset: point(px(0.0), px(12.0)),
+            blur_radius: px(30.0),
             spread_radius: px(0.0),
             inset: false,
         },
         BoxShadow {
-            color: rgba(0x00000055).into(),
+            color: rgba(0x00000044).into(),
             offset: point(px(0.0), px(2.0)),
-            blur_radius: px(8.0),
+            blur_radius: px(6.0),
             spread_radius: px(0.0),
             inset: false,
         },
     ]
-}
-
-pub fn glow_shadow(accent: Hsla, blur: Pixels) -> Vec<BoxShadow> {
-    vec![BoxShadow {
-        color: with_alpha(accent, 0.28),
-        offset: point(px(0.0), px(4.0)),
-        blur_radius: blur,
-        spread_radius: px(-1.0),
-        inset: false,
-    }]
 }

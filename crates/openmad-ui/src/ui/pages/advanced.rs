@@ -6,8 +6,8 @@ use crate::theme::{
     text_muted, text_primary, text_secondary, type_scale, R_SM,
 };
 use crate::ui::components::{
-    badge, card, compact_chip_button, danger_button, elevated_box, keycode_picker, primary_button,
-    secondary_button, segmented, toggle_row,
+    accent_soft_button, badge, card, compact_chip_button, danger_button, keycode_picker,
+    primary_button, secondary_button, segmented, toggle_row, well_box,
 };
 use crate::ui::icons::Icon;
 use crate::widgets::slider::slider_row;
@@ -147,7 +147,7 @@ impl OpenMadApp {
             .items_center()
             .gap(px(8.0))
             .child(
-                primary_button("adv-save-pair", l.t("Salvar Par", "Save Pair"), Some(Icon::Save), accent)
+                accent_soft_button("adv-save-pair", l.t("Salvar Par", "Save Pair"), Some(Icon::Save), accent)
                     .on_click(cx.listener(|this, _, _, cx| this.save_advanced_key(cx))),
             )
             .child(
@@ -342,7 +342,7 @@ impl OpenMadApp {
             .items_center()
             .gap(px(8.0))
             .child(
-                primary_button("mt-save", l.t("Salvar Slot MT", "Save Slot"), Some(Icon::Save), accent)
+                accent_soft_button("mt-save", l.t("Salvar Slot MT", "Save Slot"), Some(Icon::Save), accent)
                     .on_click(cx.listener(|this, _, _, cx| this.save_tap_dance(cx))),
             )
             .child(
@@ -431,7 +431,7 @@ impl OpenMadApp {
 
         if picking_tap || picking_hold {
             body = body.child(
-                elevated_box()
+                well_box()
                     .flex()
                     .flex_col()
                     .gap(px(10.0))
@@ -578,7 +578,7 @@ impl OpenMadApp {
         let mut body = div().flex().flex_col().gap(px(14.0)).w_full().child(matrix);
         if let Some(row_idx) = active_dks_pick {
             body = body.child(
-                elevated_box()
+                well_box()
                     .flex()
                     .flex_col()
                     .gap(px(10.0))
@@ -606,7 +606,7 @@ impl OpenMadApp {
             .items_center()
             .gap(px(8.0))
             .child(
-                primary_button("dks-save", l.t("Salvar Slot DKS", "Save DKS Slot"), Some(Icon::Save), accent)
+                accent_soft_button("dks-save", l.t("Salvar Slot DKS", "Save DKS Slot"), Some(Icon::Save), accent)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.dks_draft.index = this.adv_slot;
                         this.ram_dirty = true;

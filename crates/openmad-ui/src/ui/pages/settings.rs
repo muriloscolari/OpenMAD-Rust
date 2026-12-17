@@ -5,7 +5,7 @@ use crate::theme::{
     border_strong, green_ok, rgb8, text_muted, text_primary, text_secondary, type_scale,
 };
 use crate::ui::components::{
-    badge, card, dropdown_trigger, primary_button, secondary_button, toggle_row,
+    accent_soft_button, badge, card, dropdown_trigger, primary_button, secondary_button, toggle_row,
 };
 use crate::ui::icons::Icon;
 use crate::widgets::slider::slider_row;
@@ -323,7 +323,7 @@ impl OpenMadApp {
                         .gap(px(10.0))
                         .pt(px(2.0))
                         .child(
-                            primary_button(
+                            accent_soft_button(
                                 "gain-orig",
                                 l.t(
                                     "Brilho Máximo Original (1.0, 1.0, 1.0)",

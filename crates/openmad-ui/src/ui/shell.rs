@@ -3,14 +3,14 @@
 
 use crate::app::{ActivePopover, ConfirmDialog, KeyZone, NavSection, OpenMadApp, PerfSubTab};
 use crate::theme::{
-    amber_warn, bg_base, bg_elevated, bg_header, bg_hover, bg_sidebar, border_glass_top,
-    border_strong, border_subtle, card_background, card_shadow, contrast_on, font_inter,
-    glow_shadow, green_ok, popover_shadow, red_danger, text_muted, text_primary, text_secondary,
-    type_scale, with_alpha, R_LG, R_MD, R_SM,
+    amber_warn, bg_active, bg_base, bg_elevated, bg_header, bg_hover, bg_sidebar, bg_surface,
+    bg_well, border_card, border_strong, border_subtle, contrast_on, font_inter, green_ok,
+    popover_shadow, red_danger, text_muted, text_primary, text_secondary, type_scale, with_alpha,
+    R_LG, R_MD, R_SM,
 };
 use crate::ui::components::{
-    badge, compact_chip_button, danger_button, dropdown_trigger, elevated_box, empty_state,
-    icon_button, primary_button, secondary_button,
+    badge, compact_chip_button, danger_button, dropdown_trigger, empty_state, icon_button,
+    primary_button, secondary_button, well_box,
 };
 use crate::ui::icons::{icon, Icon};
 use crate::widgets::keyboard::{render_keyboard, BoardViewMode, KeyboardRenderData};
@@ -33,6 +33,12 @@ impl OpenMadApp {
             .track_focus(&self.root_focus)
             .on_key_down(cx.listener(Self::on_root_key_down))
             .on_key_up(cx.listener(Self::on_root_key_up))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    window.focus(&this.root_focus, cx);
+                }),
+            )
             .relative()
             .flex()
             .size_full()
@@ -51,20 +57,30 @@ impl OpenMadApp {
                     .child(body),
             );
 
-        // Floating popovers with click-outside backdrop
+        // Floating popovers with occluding click-outside backdrop
         if let Some(pop) = self.active_popover {
-            let backdrop = div()
-                .id("popover-backdrop")
-                .absolute()
-                .inset_0()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.active_popover = None;
-                        cx.notify();
-                    }),
-                );
-            root = root.child(backdrop);
+            let is_centered = matches!(
+                pop,
+                ActivePopover::BoxMode
+                    | ActivePopover::MacroKind
+                    | ActivePopover::DefaultProfile
+                    | ActivePopover::Language
+            );
+            if !is_centered {
+                let backdrop = div()
+                    .id("popover-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.active_popover = None;
+                            cx.notify();
+                        }),
+                    );
+                root = root.child(backdrop);
+            }
 
             match pop {
                 ActivePopover::ProfileSelect => {
@@ -119,14 +135,13 @@ impl OpenMadApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .w(px(34.0))
-                    .h(px(34.0))
-                    .rounded(px(10.0))
+                    .w(px(32.0))
+                    .h(px(32.0))
+                    .rounded(px(9.0))
                     .bg(with_alpha(accent, 0.14))
                     .border_1()
-                    .border_color(with_alpha(accent, 0.36))
-                    .shadow(glow_shadow(accent, px(12.0)))
-                    .child(icon(Icon::Keyboard, 16.0, accent)),
+                    .border_color(with_alpha(accent, 0.30))
+                    .child(icon(Icon::Keyboard, 15.0, accent)),
             )
             .child(
                 div()
@@ -212,15 +227,15 @@ impl OpenMadApp {
         let dev_sub = if self.snap.connected {
             let pv = self.snap.protocol_version.unwrap_or(0);
             if self.snap.read_only {
-                format!("v{pv} · {}", l.t("Somente leitura", "Read-only"))
+                format!("Protocolo v{pv} ({})", l.t("somente leitura", "read-only"))
             } else {
-                format!("proto v{pv} · USB HID")
+                format!("USB HID, proto v{pv}")
             }
         } else {
             l.t("Conecte via USB-C", "Connect via USB-C").to_string()
         };
 
-        let device_card = elevated_box()
+        let device_card = well_box()
             .flex()
             .flex_col()
             .gap(px(10.0))
@@ -233,12 +248,11 @@ impl OpenMadApp {
                     .gap(px(9.0))
                     .child(
                         div()
-                            .w(px(8.0))
-                            .h(px(8.0))
+                            .w(px(7.0))
+                            .h(px(7.0))
                             .flex_shrink_0()
                             .rounded(px(999.0))
-                            .bg(status_color)
-                            .shadow(glow_shadow(status_color, px(8.0))),
+                            .bg(status_color),
                     )
                     .child(
                         div()
@@ -327,7 +341,7 @@ impl OpenMadApp {
             })
             .cursor_pointer()
             .when(!active, |el| {
-                el.hover(|h| h.bg(bg_elevated()).text_color(text_primary()))
+                el.hover(|h| h.bg(bg_well()).text_color(text_primary()))
             })
             .on_click(cx.listener(move |this, _, _, cx| this.select_section(section, cx)))
             .child(
@@ -541,6 +555,12 @@ impl OpenMadApp {
 
         content = content.child(page);
 
+        let centered_shell = div()
+            .flex()
+            .justify_center()
+            .w_full()
+            .child(content.max_w(px(1140.0)));
+
         div()
             .id("main-scroll-area")
             .flex_1()
@@ -548,7 +568,7 @@ impl OpenMadApp {
             .min_h(px(0.0))
             .overflow_y_scroll()
             .track_scroll(&self.page_scroll)
-            .child(content)
+            .child(centered_shell)
     }
 
     fn view_keyboard_card(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
@@ -622,11 +642,19 @@ impl OpenMadApp {
             )
             .to_string()
         } else if self.selected_keys.is_empty() {
-            l.t(
-                "0 teclas selecionadas (ajustes aplicam em todo o teclado)",
-                "0 keys selected (edits apply to the whole keyboard)",
-            )
-            .to_string()
+            if self.section == NavSection::Keys {
+                l.t(
+                    "Clique em uma ou mais teclas abaixo para remapear",
+                    "Click one or more keys below to remap",
+                )
+                .to_string()
+            } else {
+                l.t(
+                    "0 teclas selecionadas (ajustes aplicam em todo o teclado)",
+                    "0 keys selected (edits apply to the whole keyboard)",
+                )
+                .to_string()
+            }
         } else {
             format!(
                 "{} {}",
@@ -718,13 +746,12 @@ impl OpenMadApp {
             .flex_col()
             .gap(px(10.0))
             .w_full()
-            .px(px(14.0))
-            .py(px(12.0))
+            .px(px(16.0))
+            .py(px(14.0))
             .rounded(px(R_LG))
-            .bg(card_background())
+            .bg(bg_surface())
             .border_1()
-            .border_color(border_glass_top())
-            .shadow(card_shadow())
+            .border_color(border_card())
             .child(toolbar);
 
         if !self.keyboard_collapsed {
@@ -735,17 +762,28 @@ impl OpenMadApp {
                 _ => BoardViewMode::Keymap,
             };
             let cfg_ref = self.snap.config.as_ref();
-            let adv_pair_highlight = if self.section == NavSection::Advanced {
-                Some((
-                    (
-                        self.adv_k1_r.parse::<usize>().unwrap_or(0),
-                        self.adv_k1_c.parse::<usize>().unwrap_or(0),
-                    ),
-                    (
-                        self.adv_k2_r.parse::<usize>().unwrap_or(0),
-                        self.adv_k2_c.parse::<usize>().unwrap_or(0),
-                    ),
-                ))
+            let adv_pair_highlight = if self.section == NavSection::Advanced
+                && matches!(
+                    self.adv_sub,
+                    crate::app::AdvSubTab::RappySnappy | crate::app::AdvSubTab::Socd
+                )
+            {
+                let k1 = (
+                    self.adv_k1_r.parse::<usize>().unwrap_or(0),
+                    self.adv_k1_c.parse::<usize>().unwrap_or(0),
+                );
+                let k2 = (
+                    self.adv_k2_r.parse::<usize>().unwrap_or(0),
+                    self.adv_k2_c.parse::<usize>().unwrap_or(0),
+                );
+                let slot_active = cfg_ref
+                    .and_then(|c| c.advanced_keys.get(self.adv_slot))
+                    .is_some_and(|ak| ak.is_active());
+                if slot_active || self.adv_pick_target.is_some() || k1 != (0, 0) || k2 != (0, 0) {
+                    Some((k1, k2))
+                } else {
+                    None
+                }
             } else {
                 None
             };
@@ -781,8 +819,11 @@ impl OpenMadApp {
 
     // ---- Popovers ----
 
-    fn popover_panel(&self, width: f32) -> Div {
+    fn popover_panel(&self, width: f32) -> gpui::Stateful<Div> {
         div()
+            .id("popover-panel")
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .flex()
             .flex_col()
             .gap(px(4.0))
@@ -821,15 +862,22 @@ impl OpenMadApp {
             .text_color(if active { accent } else { text_primary() })
             .cursor_pointer()
             .hover(|h| h.bg(bg_hover()))
+            .active(|a| a.bg(bg_active()))
             .child(label.into())
             .when(active, |el| el.child(icon(Icon::Check, 13.0, accent)))
     }
 
     fn view_profile_select_popover(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
         let l = self.lang;
-        let mut panel = self.popover_panel(220.0);
+        let mut list = div()
+            .id("prof-select-scroll")
+            .flex()
+            .flex_col()
+            .gap(px(3.0))
+            .max_h(px(320.0))
+            .overflow_y_scroll();
         if self.profiles.is_empty() {
-            panel = panel.child(
+            list = list.child(
                 div()
                     .px(px(10.0))
                     .py(px(8.0))
@@ -841,7 +889,7 @@ impl OpenMadApp {
             for (idx, name) in self.profiles.iter().enumerate() {
                 let active = self.selected_profile.as_deref() == Some(name.as_str());
                 let n = name.clone();
-                panel = panel.child(
+                list = list.child(
                     self.popover_option_row(format!("prof-opt-{idx}"), name.clone(), active, accent)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.select_profile(n.clone(), cx);
@@ -849,6 +897,7 @@ impl OpenMadApp {
                 );
             }
         }
+        let panel = self.popover_panel(220.0).child(list);
         div()
             .absolute()
             .top(px(56.0))
@@ -1002,7 +1051,7 @@ impl OpenMadApp {
             .child(panel)
     }
 
-    fn view_box_mode_popover(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
+    fn view_box_mode_popover(&self, accent: Hsla, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let l = self.lang;
         let modes = [
             (0u8, format!("0 · {}", l.t("Desligado", "Off"))),
@@ -1028,10 +1077,10 @@ impl OpenMadApp {
                     })),
             );
         }
-        self.centered_picker_overlay(l.t("Modo da Faixa Lateral", "Side Strip Mode"), panel)
+        self.centered_picker_overlay(l.t("Modo da Faixa Lateral", "Side Strip Mode"), panel, cx)
     }
 
-    fn view_macro_kind_popover(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
+    fn view_macro_kind_popover(&self, accent: Hsla, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let l = self.lang;
         let kinds = ["tap", "down", "up", "delay", "text"];
         let mut panel = self.popover_panel(200.0);
@@ -1041,41 +1090,46 @@ impl OpenMadApp {
             panel = panel.child(
                 self.popover_option_row(format!("macro-kind-{k}"), k, active, accent)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.macro_step_kind = k_str.clone();
-                        this.active_popover = None;
-                        cx.notify();
+                        this.set_macro_step_kind(k_str.clone(), cx);
                     })),
             );
         }
-        self.centered_picker_overlay(l.t("Tipo de Passo da Macro", "Macro Step Type"), panel)
+        self.centered_picker_overlay(l.t("Tipo de Passo da Macro", "Macro Step Type"), panel, cx)
     }
 
-    fn view_default_profile_popover(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
+    fn view_default_profile_popover(&self, accent: Hsla, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let l = self.lang;
-        let mut panel = self.popover_panel(240.0);
-        panel = panel.child(
-            self.popover_option_row(
-                "def-prof-none",
-                l.t("(Nenhum)", "(None)"),
-                self.switcher_cfg.default_profile.is_none(),
-                accent,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.set_default_profile(None, cx))),
-        );
+        let mut list = div()
+            .id("def-prof-scroll")
+            .flex()
+            .flex_col()
+            .gap(px(3.0))
+            .max_h(px(320.0))
+            .overflow_y_scroll()
+            .child(
+                self.popover_option_row(
+                    "def-prof-none",
+                    l.t("(Nenhum)", "(None)"),
+                    self.switcher_cfg.default_profile.is_none(),
+                    accent,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.set_default_profile(None, cx))),
+            );
         for (idx, name) in self.profiles.iter().enumerate() {
             let active = self.switcher_cfg.default_profile.as_deref() == Some(name.as_str());
             let n = name.clone();
-            panel = panel.child(
+            list = list.child(
                 self.popover_option_row(format!("def-prof-{idx}"), name.clone(), active, accent)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_default_profile(Some(n.clone()), cx);
                     })),
             );
         }
-        self.centered_picker_overlay(l.t("Perfil Padrão de Fallback", "Default Fallback Profile"), panel)
+        let panel = self.popover_panel(240.0).child(list);
+        self.centered_picker_overlay(l.t("Perfil Padrão de Fallback", "Default Fallback Profile"), panel, cx)
     }
 
-    fn view_language_popover(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
+    fn view_language_popover(&self, accent: Hsla, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let l = self.lang;
         let panel = self
             .popover_panel(220.0)
@@ -1093,25 +1147,42 @@ impl OpenMadApp {
                         this.save_language(crate::i18n::Lang::En, cx);
                     })),
             );
-        self.centered_picker_overlay(l.t("Idioma da Interface", "Interface Language"), panel)
+        self.centered_picker_overlay(l.t("Idioma da Interface", "Interface Language"), panel, cx)
     }
 
-    fn centered_picker_overlay(&self, title: &'static str, panel: Div) -> Div {
+    fn centered_picker_overlay(
+        &self,
+        title: &'static str,
+        panel: gpui::Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
         div()
+            .id("centered-picker-backdrop")
             .absolute()
             .inset_0()
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.active_popover = None;
+                    cx.notify();
+                }),
+            )
             .flex()
             .items_center()
             .justify_center()
             .bg(rgba(0x00000066))
             .child(
                 div()
+                    .id("centered-picker-card")
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .flex()
                     .flex_col()
                     .gap(px(8.0))
                     .p(px(12.0))
                     .rounded(px(R_LG))
-                    .bg(card_background())
+                    .bg(bg_surface())
                     .border_1()
                     .border_color(border_strong())
                     .shadow(popover_shadow())
@@ -1180,19 +1251,30 @@ impl OpenMadApp {
             .id("confirm-modal-backdrop")
             .absolute()
             .inset_0()
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.confirm_dialog = None;
+                    cx.notify();
+                }),
+            )
             .flex()
             .items_center()
             .justify_center()
             .bg(rgba(0x000000a6))
             .child(
                 div()
+                    .id("confirm-modal-card")
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .flex()
                     .flex_col()
                     .gap(px(14.0))
                     .w(px(460.0))
                     .p(px(22.0))
                     .rounded(px(R_LG))
-                    .bg(card_background())
+                    .bg(bg_surface())
                     .border_1()
                     .border_color(border_strong())
                     .shadow(popover_shadow())
@@ -1259,19 +1341,30 @@ impl OpenMadApp {
             .id("diag-modal-backdrop")
             .absolute()
             .inset_0()
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.diag_output = None;
+                    cx.notify();
+                }),
+            )
             .flex()
             .items_center()
             .justify_center()
             .bg(rgba(0x000000a6))
             .child(
                 div()
+                    .id("diag-modal-card")
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
                     .w(px(660.0))
                     .p(px(22.0))
                     .rounded(px(R_LG))
-                    .bg(card_background())
+                    .bg(bg_surface())
                     .border_1()
                     .border_color(border_strong())
                     .shadow(popover_shadow())
@@ -1366,6 +1459,9 @@ impl OpenMadApp {
             .right(px(24.0))
             .child(
                 div()
+                    .id("toast-card")
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .flex()
                     .items_center()
                     .gap(px(10.0))

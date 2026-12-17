@@ -5,8 +5,8 @@ use crate::theme::{
     amber_warn, red_danger, text_muted, text_primary, text_secondary, type_scale,
 };
 use crate::ui::components::{
-    badge, card, dropdown_trigger, elevated_box, empty_state, icon_button, primary_button,
-    secondary_button, segmented, toggle_switch,
+    accent_soft_button, badge, card, dropdown_trigger, empty_state_inline, icon_button,
+    secondary_button, segmented, toggle_switch, well_box,
 };
 use crate::ui::icons::{icon, Icon};
 use gpui::{Context, Div, FontWeight, Hsla, div, prelude::*, px};
@@ -213,7 +213,7 @@ impl OpenMadApp {
                     )
                     .child(div().flex_1().child(self.input_trigger_title.clone()))
                     .child(
-                        primary_button(
+                        accent_soft_button(
                             "add-rule-btn",
                             l.t("Adicionar Regra", "Add Rule"),
                             Some(Icon::Plus),
@@ -264,7 +264,7 @@ impl OpenMadApp {
         );
 
         let rules_body = if self.switcher_cfg.rules.is_empty() {
-            empty_state(
+            empty_state_inline(
                 Icon::AppWindow,
                 l.t("Nenhuma regra configurada", "No rules configured yet"),
                 l.t(
@@ -349,7 +349,7 @@ impl OpenMadApp {
                 );
 
                 col = col.child(
-                    elevated_box()
+                    well_box()
                         .flex()
                         .items_center()
                         .gap(px(10.0))

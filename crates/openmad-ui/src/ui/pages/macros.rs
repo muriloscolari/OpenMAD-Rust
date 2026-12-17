@@ -3,8 +3,8 @@
 use crate::app::{ActivePopover, OpenMadApp};
 use crate::theme::{amber_warn, green_ok, red_danger, text_muted, text_primary, type_scale};
 use crate::ui::components::{
-    badge, card, compact_chip_button, danger_button, dropdown_trigger, elevated_box, empty_state,
-    icon_button, keycode_picker, primary_button, secondary_button,
+    accent_soft_button, badge, card, compact_chip_button, danger_button, dropdown_trigger,
+    empty_state_inline, icon_button, keycode_picker, secondary_button, well_box,
 };
 use crate::ui::icons::Icon;
 use gpui::{Context, Div, FontWeight, Hsla, Window, div, prelude::*, px};
@@ -94,7 +94,7 @@ impl OpenMadApp {
         );
 
         let steps_view = if self.macro_steps.is_empty() {
-            empty_state(
+            empty_state_inline(
                 Icon::CircleDot,
                 l.t("Macro vazia", "Empty macro slot"),
                 l.t(
@@ -174,7 +174,7 @@ impl OpenMadApp {
                 );
 
                 col = col.child(
-                    elevated_box()
+                    well_box()
                         .flex()
                         .items_center()
                         .justify_between()
@@ -246,7 +246,7 @@ impl OpenMadApp {
             .child(mem_badge)
             .child(rec_btn)
             .child(
-                primary_button("macro-save", l.t("Salvar Slot", "Save Slot"), Some(Icon::Save), accent)
+                accent_soft_button("macro-save", l.t("Salvar Slot", "Save Slot"), Some(Icon::Save), accent)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.macro_recording = false;
                         this.sampler.send(DeviceCommand::SetMacroSlot {
@@ -290,7 +290,7 @@ impl OpenMadApp {
 
         if self.macro_picker_open && matches!(self.macro_step_kind.as_str(), "tap" | "down" | "up")
         {
-            body = body.child(elevated_box().p(px(12.0)).child(keycode_picker(
+            body = body.child(well_box().p(px(12.0)).child(keycode_picker(
                 l,
                 self.pick_tab,
                 &self.input_keycode_search,

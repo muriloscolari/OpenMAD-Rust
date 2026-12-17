@@ -2,7 +2,9 @@
 
 use crate::app::OpenMadApp;
 use crate::theme::{amber_warn, green_ok, text_muted, text_secondary, type_scale};
-use crate::ui::components::{badge, card, keycode_picker, primary_button, secondary_button, segmented};
+use crate::ui::components::{
+    accent_soft_button, badge, card, keycode_picker, secondary_button, segmented,
+};
 use crate::ui::icons::Icon;
 use gpui::{Context, Div, FontWeight, Hsla, div, prelude::*, px};
 use openmad_core::keycodes;
@@ -106,7 +108,7 @@ impl OpenMadApp {
                 .on_click(cx.listener(|this, _, _, cx| this.capture_profile_keymap(cx))),
             )
             .child(
-                primary_button(
+                accent_soft_button(
                     "km-apply-profile",
                     l.t("Aplicar do Perfil (EEPROM)", "Apply Profile Keymap"),
                     Some(Icon::HardDrive),

@@ -2,15 +2,15 @@
 
 use crate::app::{ActivePopover, OpenMadApp, COLOR_PRESETS};
 use crate::theme::{
-    bg_elevated, bg_hover, border_strong, border_subtle, rgb8, text_muted, text_primary,
+    bg_hover, bg_well, border_strong, border_subtle, rgb8, text_muted, text_primary,
     text_secondary, type_scale, with_alpha, R_MD, R_SM,
 };
 use crate::ui::components::{
-    card, dropdown_trigger, elevated_box, primary_button, secondary_button, toggle_row,
+    accent_soft_button, card, dropdown_trigger, secondary_button, toggle_row, well_box,
 };
 use crate::ui::icons::{icon, Icon};
 use crate::widgets::color_picker::render_color_picker;
-use crate::widgets::slider::slider_row;
+use crate::widgets::slider::{compact_slider_row, slider_row};
 use gpui::{Context, Div, FontWeight, Hsla, SharedString, div, hsla, prelude::*, px};
 use openmad_core::features::LIGHT_EFFECTS;
 use openmad_core::protocol::BRIGHTNESS_MAX;
@@ -70,7 +70,7 @@ fn effect_preview_bar(id: u8, active_rgb: [u8; 3]) -> Div {
 
     let mut row = div().flex().items_center().gap(px(3.0)).w_full();
     for col in swatches {
-        row = row.child(div().flex_1().h(px(3.5)).rounded(px(2.0)).bg(col));
+        row = row.child(div().flex_1().h(px(2.5)).rounded(px(2.0)).bg(col));
     }
     row
 }
@@ -120,9 +120,9 @@ impl OpenMadApp {
                         .py(px(7.0))
                         .rounded(px(R_MD))
                         .bg(if active {
-                            with_alpha(accent, 0.16)
+                            with_alpha(accent, 0.14)
                         } else {
-                            bg_elevated()
+                            bg_well()
                         })
                         .border_1()
                         .border_color(if active { accent } else { border_subtle() })
@@ -331,7 +331,7 @@ impl OpenMadApp {
                     .py(px(5.0))
                     .rounded(px(R_SM))
                     .cursor_pointer()
-                    .hover(|h| h.bg(bg_elevated()))
+                    .hover(|h| h.bg(bg_well()))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.lighting_advanced_rgb = !this.lighting_advanced_rgb;
                         cx.notify();
@@ -358,12 +358,12 @@ impl OpenMadApp {
             let app_g = cx.entity().clone();
             let app_b = cx.entity().clone();
             right_col = right_col.child(
-                elevated_box()
+                well_box()
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
                     .p(px(10.0))
-                    .child(slider_row(
+                    .child(compact_slider_row(
                         "light-r",
                         "R",
                         0.0,
@@ -385,7 +385,7 @@ impl OpenMadApp {
                             });
                         },
                     ))
-                    .child(slider_row(
+                    .child(compact_slider_row(
                         "light-g",
                         "G",
                         0.0,
@@ -407,7 +407,7 @@ impl OpenMadApp {
                             });
                         },
                     ))
-                    .child(slider_row(
+                    .child(compact_slider_row(
                         "light-b",
                         "B",
                         0.0,
@@ -463,7 +463,7 @@ impl OpenMadApp {
                 .on_click(cx.listener(|this, _, _, cx| this.paint_selected_keys([0, 0, 0], cx))),
             )
             .child(
-                primary_button(
+                accent_soft_button(
                     "light-save-flash",
                     l.t("Salvar na Flash", "Save to Flash"),
                     Some(Icon::HardDrive),

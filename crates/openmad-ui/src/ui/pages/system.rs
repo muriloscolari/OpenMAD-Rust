@@ -2,10 +2,10 @@
 
 use crate::app::OpenMadApp;
 use crate::theme::{
-    amber_warn, green_ok, text_muted, text_primary, text_secondary, type_scale,
+    amber_warn, border_subtle, green_ok, text_muted, text_primary, text_secondary, type_scale,
 };
 use crate::ui::components::{
-    badge, card, danger_button, elevated_box, primary_button, secondary_button, toggle_row,
+    accent_soft_button, badge, card, danger_button, secondary_button, toggle_row, well_box,
 };
 use crate::ui::icons::Icon;
 use gpui::{Context, Div, FontWeight, Hsla, div, prelude::*, px};
@@ -15,18 +15,23 @@ impl OpenMadApp {
     pub fn view_system_page(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
         let l = self.lang;
 
-        let diag_grid = elevated_box()
+        let divider = || div().w(px(1.0)).h(px(30.0)).bg(border_subtle());
+        let diag_grid = well_box()
             .flex()
             .items_center()
-            .gap(px(14.0))
+            .gap(px(16.0))
             .w_full()
-            .p(px(14.0))
+            .px(px(16.0))
+            .py(px(14.0))
             .child(self.stat_cell(l.t("Placa", "Board"), self.snap.board.name.clone()))
+            .child(divider())
             .child(self.stat_cell("Product ID", format!("{:#06x}", self.snap.board.product_id)))
+            .child(divider())
             .child(self.stat_cell(
                 l.t("Matriz", "Geometry"),
                 format!("{} × {}", self.snap.board.rows, self.snap.board.cols),
             ))
+            .child(divider())
             .child(self.stat_cell(
                 l.t("Protocolo", "Protocol"),
                 self.snap
@@ -34,6 +39,7 @@ impl OpenMadApp {
                     .map(|v| format!("v{v}"))
                     .unwrap_or_else(|| "—".into()),
             ))
+            .child(divider())
             .child(self.stat_cell(
                 "Firmware",
                 self.snap
@@ -54,7 +60,7 @@ impl OpenMadApp {
                     .items_center()
                     .gap(px(8.0))
                     .child(
-                        primary_button(
+                        accent_soft_button(
                             "sys-save-flash",
                             l.t("Salvar na Flash", "Save to Flash"),
                             Some(Icon::HardDrive),
@@ -140,7 +146,7 @@ impl OpenMadApp {
                 .into_any_element(),
         );
 
-        let mut iface_list = elevated_box()
+        let mut iface_list = well_box()
             .flex()
             .flex_col()
             .gap(px(4.0))
@@ -189,7 +195,7 @@ impl OpenMadApp {
                 .to_string(),
             ),
             Some(
-                primary_button(
+                accent_soft_button(
                     "run-diag",
                     if self.diag_running {
                         l.t("Gerando Relatório…", "Generating Report…")

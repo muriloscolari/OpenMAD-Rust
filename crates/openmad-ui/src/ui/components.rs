@@ -1,12 +1,12 @@
-//! Reusable GPUI UI components for OpenMAD-Rust's Obsidian Studio design system.
+//! Reusable GPUI UI components aligned with Hallmark dark-mode discipline:
+//! uniform 32px / 26px control heights, single-signal hover/active states, clean surface ladder (no card-in-card).
 
 use crate::app::{KeyPickerTab, OpenMadApp};
 use crate::i18n::Lang;
 use crate::theme::{
-    accent_hover, bg_elevated, bg_hover, bg_segment, border_glass_top, border_strong,
-    border_subtle, card_background, card_shadow, contrast_on, font_inter, glow_shadow,
-    primary_button_bg, red_danger, text_muted, text_primary, text_secondary, type_scale,
-    with_alpha, R_LG, R_MD, R_SM,
+    accent_hover, accent_pressed, bg_active, bg_elevated, bg_hover, bg_segment, bg_surface,
+    bg_well, border_card, border_field, border_strong, border_subtle, contrast_on, font_inter,
+    red_danger, text_muted, text_primary, text_secondary, type_scale, with_alpha, R_LG, R_MD, R_SM,
 };
 use crate::ui::icons::{icon, Icon};
 use crate::widgets::text_input::TextInput;
@@ -16,6 +16,7 @@ use gpui::{
 };
 use openmad_core::keycodes::{KEYBOARD_PICKER_CODES, LAYER_PICKER_CODES, SYSTEM_PICKER_CODES};
 
+/// Clean flat card elevated by lightness + 1px hairline (never both border and drop shadow).
 pub fn card(
     title: impl Into<String>,
     desc: Option<String>,
@@ -25,7 +26,7 @@ pub fn card(
     let mut header_left = div()
         .flex()
         .flex_col()
-        .gap(px(3.0))
+        .gap(px(4.0))
         .flex_1()
         .min_w(px(0.0))
         .child(
@@ -48,36 +49,33 @@ pub fn card(
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(12.0))
+        .gap(px(14.0))
         .w_full()
         .child(header_left);
 
     if let Some(act) = actions {
-        header_row = header_row.child(div().flex().items_center().gap(px(8.0)).flex_shrink_0().child(act));
+        header_row =
+            header_row.child(div().flex().items_center().gap(px(8.0)).flex_shrink_0().child(act));
     }
 
     div()
         .flex()
         .flex_col()
-        .gap(px(14.0))
+        .gap(px(16.0))
         .w_full()
-        .p(px(18.0))
+        .p(px(20.0))
         .rounded(px(R_LG))
-        .bg(card_background())
+        .bg(bg_surface())
         .border_1()
-        .border_color(border_glass_top())
-        .shadow(card_shadow())
+        .border_color(border_card())
         .font_family(font_inter())
         .child(header_row)
         .child(body)
 }
 
-pub fn elevated_box() -> Div {
-    div()
-        .rounded(px(R_MD))
-        .bg(bg_elevated())
-        .border_1()
-        .border_color(border_subtle())
+/// Tinted well inside a card (surface ladder rung without adding a second bordered box).
+pub fn well_box() -> Div {
+    div().rounded(px(R_MD)).bg(bg_well())
 }
 
 pub fn badge(label: impl Into<String>, color: Hsla) -> Div {
@@ -85,12 +83,10 @@ pub fn badge(label: impl Into<String>, color: Hsla) -> Div {
         .flex()
         .items_center()
         .flex_shrink_0()
-        .px(px(10.0))
+        .px(px(9.0))
         .py(px(3.5))
         .rounded(px(999.0))
-        .bg(with_alpha(color, 0.14))
-        .border_1()
-        .border_color(with_alpha(color, 0.36))
+        .bg(with_alpha(color, 0.13))
         .text_size(px(type_scale::CAPTION - 0.5))
         .font_weight(FontWeight::MEDIUM)
         .text_color(color)
@@ -98,6 +94,7 @@ pub fn badge(label: impl Into<String>, color: Hsla) -> Div {
         .child(label.into())
 }
 
+/// Primary filled CTA (32px). Reserved for the main action on a screen or modal.
 pub fn primary_button(
     id: impl Into<SharedString>,
     label: impl Into<String>,
@@ -114,16 +111,14 @@ pub fn primary_button(
         .px(px(13.0))
         .h(px(32.0))
         .rounded(px(R_SM))
-        .bg(primary_button_bg(accent))
-        .border_1()
-        .border_color(with_alpha(accent_hover(accent), 0.7))
-        .shadow(glow_shadow(accent, px(12.0)))
+        .bg(accent)
         .text_size(px(type_scale::CAPTION + 1.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(fg)
         .cursor_pointer()
         .whitespace_nowrap()
-        .hover(move |h| h.bg(accent_hover(accent)));
+        .hover(move |h| h.bg(accent_hover(accent)))
+        .active(move |a| a.bg(accent_pressed(accent)));
 
     if let Some(i) = ic {
         btn = btn.child(icon(i, 13.5, fg));
@@ -131,6 +126,40 @@ pub fn primary_button(
     btn.child(label.into())
 }
 
+/// Quiet tinted accent button (32px) for secondary card-level commitments without competing with the main CTA.
+pub fn accent_soft_button(
+    id: impl Into<SharedString>,
+    label: impl Into<String>,
+    ic: Option<Icon>,
+    accent: Hsla,
+) -> Stateful<Div> {
+    let mut btn = div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .px(px(12.0))
+        .h(px(32.0))
+        .rounded(px(R_SM))
+        .bg(with_alpha(accent, 0.14))
+        .border_1()
+        .border_color(with_alpha(accent, 0.34))
+        .text_size(px(type_scale::CAPTION + 0.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(accent)
+        .cursor_pointer()
+        .whitespace_nowrap()
+        .hover(move |h| h.bg(with_alpha(accent, 0.22)))
+        .active(move |a| a.bg(with_alpha(accent, 0.10)));
+
+    if let Some(i) = ic {
+        btn = btn.child(icon(i, 13.0, accent));
+    }
+    btn.child(label.into())
+}
+
+/// Standard secondary button (32px, matches TextInput & Dropdown heights).
 pub fn secondary_button(
     id: impl Into<SharedString>,
     label: impl Into<String>,
@@ -142,8 +171,8 @@ pub fn secondary_button(
         .items_center()
         .justify_center()
         .gap(px(6.0))
-        .px(px(11.0))
-        .h(px(30.0))
+        .px(px(12.0))
+        .h(px(32.0))
         .rounded(px(R_SM))
         .bg(bg_elevated())
         .border_1()
@@ -153,7 +182,8 @@ pub fn secondary_button(
         .text_color(text_primary())
         .cursor_pointer()
         .whitespace_nowrap()
-        .hover(|h| h.bg(bg_hover()).border_color(border_strong()));
+        .hover(|h| h.bg(bg_hover()).border_color(border_strong()))
+        .active(|a| a.bg(bg_active()));
 
     if let Some(i) = ic {
         btn = btn.child(icon(i, 13.0, text_secondary()));
@@ -161,6 +191,7 @@ pub fn secondary_button(
     btn.child(label.into())
 }
 
+/// Compact 26px chip button (6px step below standard 32px controls).
 pub fn compact_chip_button(
     id: impl Into<SharedString>,
     label: impl Into<String>,
@@ -189,6 +220,7 @@ pub fn compact_chip_button(
                     .border_color(border_strong())
                     .text_color(text_primary())
             })
+            .active(|a| a.bg(bg_active()))
         })
         .child(label.into())
 }
@@ -205,17 +237,18 @@ pub fn danger_button(
         .justify_center()
         .gap(px(6.0))
         .px(px(12.0))
-        .h(px(30.0))
+        .h(px(32.0))
         .rounded(px(R_SM))
-        .bg(with_alpha(red_danger(), 0.14))
+        .bg(with_alpha(red_danger(), 0.12))
         .border_1()
-        .border_color(with_alpha(red_danger(), 0.38))
+        .border_color(with_alpha(red_danger(), 0.34))
         .text_size(px(type_scale::CAPTION + 0.5))
         .font_weight(FontWeight::MEDIUM)
         .text_color(red_danger())
         .cursor_pointer()
         .whitespace_nowrap()
-        .hover(|h| h.bg(with_alpha(red_danger(), 0.25)));
+        .hover(|h| h.bg(with_alpha(red_danger(), 0.22)))
+        .active(|a| a.bg(with_alpha(red_danger(), 0.08)));
 
     if let Some(i) = ic {
         btn = btn.child(icon(i, 13.0, red_danger()));
@@ -235,14 +268,15 @@ pub fn icon_button(
         .flex()
         .items_center()
         .justify_center()
-        .w(px(30.0))
-        .h(px(30.0))
+        .w(px(32.0))
+        .h(px(32.0))
         .rounded(px(R_SM))
         .bg(if subtle { hsla(0.0, 0.0, 0.0, 0.0) } else { bg_elevated() })
         .border_1()
         .border_color(if subtle { hsla(0.0, 0.0, 0.0, 0.0) } else { border_subtle() })
         .cursor_pointer()
         .hover(|h| h.bg(bg_hover()).border_color(border_strong()))
+        .active(|a| a.bg(bg_active()))
         .child(icon(ic, size, color))
 }
 
@@ -274,7 +308,7 @@ pub fn toggle_switch(
         .rounded(px(999.0))
         .bg(if value { accent } else { bg_elevated() })
         .border_1()
-        .border_color(if value { accent } else { border_strong() })
+        .border_color(if value { accent } else { border_field() })
         .cursor_pointer()
         .hover(move |h| {
             h.bg(if value {
@@ -321,7 +355,7 @@ pub fn toggle_row(
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(14.0))
+        .gap(px(16.0))
         .w_full()
         .child(left)
         .child(toggle_switch(id, value, accent, on_toggle))
@@ -338,7 +372,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         .flex()
         .items_center()
         .gap(px(3.0))
-        .p(px(3.5))
+        .p(px(3.0))
         .rounded(px(R_MD))
         .bg(bg_segment())
         .border_1()
@@ -351,10 +385,19 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
             div()
                 .id(SharedString::from(format!("{id_prefix}-{idx}")))
                 .px(px(12.0))
-                .py(px(5.5))
+                .h(px(26.0))
+                .flex()
+                .items_center()
+                .justify_center()
                 .rounded(px(R_SM))
                 .bg(if is_active {
-                    accent
+                    bg_elevated()
+                } else {
+                    hsla(0.0, 0.0, 0.0, 0.0)
+                })
+                .border_1()
+                .border_color(if is_active {
+                    with_alpha(accent, 0.45)
                 } else {
                     hsla(0.0, 0.0, 0.0, 0.0)
                 })
@@ -365,14 +408,14 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
                     FontWeight::MEDIUM
                 })
                 .text_color(if is_active {
-                    contrast_on(accent)
+                    text_primary()
                 } else {
                     text_secondary()
                 })
                 .cursor_pointer()
                 .whitespace_nowrap()
                 .when(!is_active, |el| {
-                    el.hover(|h| h.bg(bg_elevated()).text_color(text_primary()))
+                    el.hover(|h| h.bg(bg_well()).text_color(text_primary()))
                 })
                 .on_click(move |_, window, cx| cb(val, window, cx))
                 .child(lbl),
@@ -382,6 +425,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
     bar
 }
 
+/// Standard 32px dropdown trigger matching TextInput and button heights.
 pub fn dropdown_trigger(
     id: impl Into<SharedString>,
     label: impl Into<String>,
@@ -394,22 +438,42 @@ pub fn dropdown_trigger(
         .justify_between()
         .gap(px(8.0))
         .min_w(px(min_w))
-        .h(px(31.0))
+        .h(px(32.0))
         .px(px(11.0))
         .rounded(px(R_SM))
         .bg(bg_elevated())
         .border_1()
-        .border_color(border_subtle())
+        .border_color(border_field())
         .text_size(px(type_scale::CAPTION + 1.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(text_primary())
         .cursor_pointer()
         .hover(|h| h.bg(bg_hover()).border_color(border_strong()))
+        .active(|a| a.bg(bg_active()))
         .child(div().whitespace_nowrap().child(label.into()))
         .child(icon(Icon::ChevronDown, 13.0, text_secondary()))
 }
 
+/// Standalone empty state card (used at page level when no device is connected).
 pub fn empty_state(
+    ic: Icon,
+    title: impl Into<String>,
+    body: impl Into<String>,
+    extra: Option<AnyElement>,
+    accent: Hsla,
+) -> Div {
+    let inner = empty_state_inline(ic, title, body, extra, accent);
+    div()
+        .w_full()
+        .rounded(px(R_LG))
+        .bg(bg_surface())
+        .border_1()
+        .border_color(border_card())
+        .child(inner)
+}
+
+/// Inline empty state well for use inside an existing card (never nests a card inside a card).
+pub fn empty_state_inline(
     ic: Icon,
     title: impl Into<String>,
     body: impl Into<String>,
@@ -420,32 +484,27 @@ pub fn empty_state(
         .flex()
         .items_center()
         .justify_center()
-        .w(px(56.0))
-        .h(px(56.0))
+        .w(px(48.0))
+        .h(px(48.0))
         .rounded(px(999.0))
         .bg(with_alpha(accent, 0.12))
-        .border_1()
-        .border_color(with_alpha(accent, 0.34))
-        .child(icon(ic, 26.0, accent));
+        .child(icon(ic, 22.0, accent));
 
     let mut col = div()
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(10.0))
+        .gap(px(8.0))
         .w_full()
         .py(px(28.0))
-        .px(px(24.0))
-        .rounded(px(R_LG))
-        .bg(card_background())
-        .border_1()
-        .border_color(border_glass_top())
-        .shadow(card_shadow())
+        .px(px(20.0))
+        .rounded(px(R_MD))
+        .bg(bg_well())
         .child(icon_wrap)
         .child(
             div()
-                .text_size(px(16.0))
+                .text_size(px(15.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(text_primary())
                 .child(title.into()),
@@ -543,13 +602,13 @@ pub fn keycode_picker(
                     div()
                         .id(SharedString::from(format!("kc-{row_idx}-{col_idx}-{kc_val}")))
                         .flex_1()
-                        .h(px(30.0))
+                        .h(px(32.0))
                         .flex()
                         .items_center()
                         .justify_center()
                         .px(px(4.0))
                         .rounded(px(R_SM))
-                        .bg(bg_elevated())
+                        .bg(bg_well())
                         .border_1()
                         .border_color(border_subtle())
                         .text_size(px(type_scale::CAPTION - 0.5))
@@ -557,9 +616,10 @@ pub fn keycode_picker(
                         .text_color(text_primary())
                         .cursor_pointer()
                         .hover(move |h| {
-                            h.bg(with_alpha(accent, 0.22))
-                                .border_color(with_alpha(accent, 0.7))
+                            h.bg(with_alpha(accent, 0.18))
+                                .border_color(with_alpha(accent, 0.65))
                         })
+                        .active(|a| a.bg(bg_active()))
                         .on_click(move |_, _, cx| {
                             app_ent.update(cx, |this, cx| {
                                 this.on_keycode_picked(kc_val, cx);

@@ -1,7 +1,7 @@
 //! Lightweight, crisp single-line GPUI TextInput with focus ring, caret, and clipboard support.
 
 use crate::theme::{
-    bg_input, border_strong, border_subtle, font_inter, text_muted, text_primary, type_scale,
+    bg_input, border_field, border_strong, font_inter, text_muted, text_primary, type_scale,
     with_alpha, R_SM,
 };
 use gpui::{
@@ -230,11 +230,12 @@ impl TextInput {
                 }
             }
             _ => {
-                if !ctrl_or_cmd && !ks.modifiers.alt {
+                let allow_char = (!ctrl_or_cmd && !ks.modifiers.alt) || ev.prefer_character_input;
+                if allow_char {
                     if let Some(ref ch) = ks.key_char {
                         self.insert_text(ch, cx);
                         cx.stop_propagation();
-                    } else if ks.key.chars().count() == 1 {
+                    } else if !ctrl_or_cmd && !ks.modifiers.alt && ks.key.chars().count() == 1 {
                         let s = if ks.modifiers.shift {
                             ks.key.to_uppercase()
                         } else {
@@ -257,6 +258,7 @@ impl TextInput {
                 self.selected_all = false;
                 self.cursor = self.value.chars().count();
             }
+            cx.stop_propagation();
             cx.notify();
         }
     }
@@ -266,7 +268,7 @@ impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus_handle.is_focused(window);
         let accent = self.accent;
-        let border = if focused { accent } else { border_subtle() };
+        let border = if focused { accent } else { border_field() };
 
         let content = if self.value.is_empty() {
             div()
@@ -322,6 +324,7 @@ impl Render for TextInput {
         };
 
         div()
+            .occlude()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))

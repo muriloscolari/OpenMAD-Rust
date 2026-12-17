@@ -589,7 +589,7 @@ impl OpenMadApp {
             || self.toast.is_some()
             || self.macro_recording
             || self.diag_running;
-        if fast { 33 } else { 160 }
+        if fast { 33 } else { 100 }
     }
 
     pub fn accent(&self) -> Hsla {
@@ -681,9 +681,14 @@ impl OpenMadApp {
         let next_snap = self.sampler.read_snapshot();
         if self.section == NavSection::Performance
             || next_snap.connected != self.snap.connected
+            || next_snap.in_bootloader != self.snap.in_bootloader
             || next_snap.config_seq != self.snap.config_seq
             || next_snap.foreground_exe != self.snap.foreground_exe
             || next_snap.read_only != self.snap.read_only
+            || next_snap.firmware_verified != self.snap.firmware_verified
+            || next_snap.active_profile != self.snap.active_profile
+            || next_snap.error != self.snap.error
+            || next_snap.hid_interfaces.len() != self.snap.hid_interfaces.len()
         {
             changed = true;
         }
@@ -699,7 +704,9 @@ impl OpenMadApp {
             self.last_window_title = desired_title;
         }
 
-        if self.snap.config_seq != self.last_config_seq {
+        let is_dragging =
+            self.color_drag.get().is_some() || self.active_slider.borrow().is_some();
+        if self.snap.config_seq != self.last_config_seq && !is_dragging {
             if let Some(ref active) = self.snap.active_profile {
                 if self.selected_profile.as_deref() != Some(active.as_str()) {
                     self.selected_profile = Some(active.clone());
@@ -914,6 +921,8 @@ impl OpenMadApp {
         if self.section != sec {
             self.macro_recording = false;
             self.adv_pick_target = None;
+            self.page_scroll
+                .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
         }
         self.section = sec;
         self.active_popover = None;
@@ -1124,6 +1133,38 @@ impl OpenMadApp {
         self.active_popover = None;
         self.selected_profile = Some(name.clone());
         self.sync_tray_state();
+        if !self.snap.connected {
+            if let Ok(path) = profile_path(&profile_dir(), &name) {
+                if let Ok(prof) = Profile::load(&path) {
+                    if let Some(light) = prof.light {
+                        self.light_draft = light;
+                        let (h, s, v) = rgb_to_hsv(light.r, light.g, light.b);
+                        self.light_hue = h;
+                        self.light_sat = s;
+                        self.light_val = v;
+                        self.light_hex = format!("#{:02X}{:02X}{:02X}", light.r, light.g, light.b);
+                        self.input_light_hex
+                            .update(cx, |i, cx| i.set_value(self.light_hex.clone(), cx));
+                        self.sync_input_accents(cx);
+                    }
+                    if let Some(bl) = prof.box_light {
+                        self.box_draft = bl;
+                    }
+                    if let Some(db) = prof.dead_band {
+                        self.dead_top_mm = db.top_mm;
+                        self.dead_bot_mm = db.bottom_mm;
+                    }
+                    if let Some(act) = prof.actuation_default {
+                        self.actuation_mm = act;
+                    }
+                    if let Some(rt) = prof.rapid_trigger_default {
+                        self.rt_enabled = rt.enabled;
+                        self.rt_press_mm = rt.press_mm;
+                        self.rt_release_mm = rt.release_mm;
+                    }
+                }
+            }
+        }
         self.sampler.send(DeviceCommand::ApplyProfile {
             name,
             flash_op: FlashOp::Normal,
@@ -1833,8 +1874,56 @@ impl OpenMadApp {
         cx.notify();
     }
 
+    pub fn set_macro_step_kind(&mut self, kind: String, cx: &mut Context<Self>) {
+        self.macro_step_kind = kind.clone();
+        self.active_popover = None;
+        let next_val = match kind.as_str() {
+            "delay" => {
+                if self.macro_step_val.trim().parse::<u32>().is_err() {
+                    Some("50".to_string())
+                } else {
+                    None
+                }
+            }
+            "text" => {
+                if self.macro_step_val.starts_with("0x") || self.macro_step_val.starts_with("0X") {
+                    Some(String::new())
+                } else {
+                    None
+                }
+            }
+            _ => {
+                if parse_u16_hex_or_dec(&self.macro_step_val).is_none() {
+                    Some("0x0004".to_string())
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some(v) = next_val {
+            self.macro_step_val = v.clone();
+            self.input_macro_val.update(cx, |i, cx| i.set_value(v, cx));
+        }
+        cx.notify();
+    }
+
     pub fn on_root_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if !self.macro_recording || ev.is_held {
+        if !self.macro_recording {
+            if ev.keystroke.key == "escape" {
+                if self.confirm_dialog.is_some() {
+                    self.confirm_dialog = None;
+                    cx.notify();
+                } else if self.diag_output.is_some() {
+                    self.diag_output = None;
+                    cx.notify();
+                } else if self.active_popover.is_some() {
+                    self.active_popover = None;
+                    cx.notify();
+                }
+            }
+            return;
+        }
+        if ev.is_held {
             return;
         }
         if let Some(kc) = qmk_from_gpui_key(&ev.keystroke.key) {

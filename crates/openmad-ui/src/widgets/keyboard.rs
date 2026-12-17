@@ -6,9 +6,10 @@ use crate::theme::{
 };
 use crate::widgets::color_picker::hsv_to_rgb;
 use gpui::{
-    BorderStyle, Bounds, Corners, DispatchPhase, Edges, Font, FontWeight, Hsla, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, SharedString, Size, Styled, TextAlign,
-    TextRun, canvas, div, hsla, linear_color_stop, linear_gradient, point, px, quad, size,
+    BorderStyle, Bounds, Corners, DispatchPhase, Edges, Font, FontWeight, HitboxBehavior, Hsla,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, SharedString, Size, Styled,
+    TextAlign, TextRun, canvas, div, hsla, linear_color_stop, linear_gradient, point, px, quad,
+    size,
 };
 use openmad_core::features::{AdvancedKey, RapidTrigger};
 use openmad_core::keycodes;
@@ -257,8 +258,8 @@ where
     let hover_move = Rc::clone(&hover_state);
 
     let board = canvas(
-        move |_bounds, _window, _cx| {},
-        move |bounds, _, window, cx| {
+        move |bounds, window, _cx| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds, hitbox, window, cx| {
             // Recessed CNC anodized aluminum chassis
             let chassis_bg = linear_gradient(
                 180.0,
@@ -636,12 +637,13 @@ where
                 }
             }
 
-            // Mouse hover & click hit-testing
+            // Mouse hover & click hit-testing (respecting occlusion & scroll clipping via hitbox)
             let rects_hover = rects.clone();
             let hm = Rc::clone(&hover_move);
+            let hb_hover = hitbox.clone();
             window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, _cx| {
                 if phase == DispatchPhase::Bubble {
-                    let next = if bounds.contains(&ev.position) {
+                    let next = if hb_hover.is_hovered(window) {
                         rects_hover
                             .iter()
                             .find(|(_, r)| r.contains(&ev.position))
@@ -657,15 +659,17 @@ where
             });
 
             let on_click = on_event.clone();
+            let hb_click = hitbox;
             window.on_mouse_event(move |ev: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble
                     && ev.button == MouseButton::Left
-                    && bounds.contains(&ev.position)
+                    && hb_click.is_hovered(window)
                 {
                     if let Some((idx, _)) = rects.iter().find(|(_, r)| r.contains(&ev.position)) {
                         let toggle =
                             ev.modifiers.control || ev.modifiers.platform || ev.modifiers.shift;
                         on_click(KeyboardEvent { index: *idx, toggle }, window, cx);
+                        cx.stop_propagation();
                     }
                 }
             });

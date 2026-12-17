@@ -5,7 +5,7 @@ use crate::theme::{
     amber_warn, cyan_rt, green_ok, rgb8, text_muted, text_primary, text_secondary, type_scale,
 };
 use crate::ui::components::{
-    badge, card, primary_button, secondary_button, segmented, toggle_row, toggle_switch,
+    accent_soft_button, badge, card, secondary_button, segmented, toggle_row, toggle_switch,
 };
 use crate::ui::icons::Icon;
 use crate::widgets::gauge::render_travel_gauge;
@@ -122,13 +122,17 @@ impl OpenMadApp {
                                     .gap(px(2.0))
                                     .child(
                                         div()
-                                            .text_size(px(10.5))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(text_muted())
-                                            .child(format!(
-                                                "{} · {focus_name}",
-                                                l.t("TECLA EM FOCO", "ACTIVE KEY")
-                                            )),
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(
+                                                div()
+                                                    .text_size(px(type_scale::CAPTION))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(text_muted())
+                                                    .child(l.t("Tecla em foco", "Active key")),
+                                            )
+                                            .child(badge(focus_name, text_secondary())),
                                     )
                                     .child(
                                         div()
@@ -147,13 +151,13 @@ impl OpenMadApp {
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(3.0))
+                                    .gap(px(4.0))
                                     .child(
                                         div()
-                                            .text_size(px(10.5))
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_size(px(type_scale::CAPTION))
+                                            .font_weight(FontWeight::MEDIUM)
                                             .text_color(text_muted())
-                                            .child(l.t("PICO REGISTRADO", "RECORDED PEAK")),
+                                            .child(l.t("Pico registrado", "Recorded peak")),
                                     )
                                     .child(
                                         div()
@@ -577,7 +581,7 @@ impl OpenMadApp {
                 .items_center()
                 .gap(px(10.0))
                 .child(
-                    primary_button(
+                    accent_soft_button(
                         "start-cal",
                         l.t("Iniciar Calibração", "Start Calibration"),
                         Some(Icon::Zap),

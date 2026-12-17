@@ -2,8 +2,8 @@
 
 use crate::theme::{border_strong, border_subtle, rgb8};
 use gpui::{
-    BorderStyle, Bounds, Corners, DispatchPhase, Edges, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Point, Styled, canvas, div, hsla,
+    BorderStyle, Bounds, Corners, DispatchPhase, Edges, HitboxBehavior, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Point, Styled, canvas, div, hsla,
     linear_color_stop, linear_gradient, point, px, quad, size,
 };
 use std::cell::Cell;
@@ -92,8 +92,8 @@ where
     let on_move = on_change;
 
     let picker = canvas(
-        move |_bounds, _window, _cx| {},
-        move |bounds, _, window, _cx| {
+        move |bounds, window, _cx| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds, hitbox, window, _cx| {
             let ox = bounds.origin.x;
             let oy = bounds.origin.y;
             let sv_bounds = Bounds::new(point(ox, oy), size(px(SV_W), px(PICKER_H)));
@@ -242,16 +242,22 @@ where
 
             let dd = Rc::clone(&drag_down);
             let od = on_down.clone();
+            let hb = hitbox;
             window.on_mouse_event(move |ev: &MouseDownEvent, phase, window, cx| {
-                if phase == DispatchPhase::Bubble && ev.button == MouseButton::Left {
+                if phase == DispatchPhase::Bubble
+                    && ev.button == MouseButton::Left
+                    && hb.is_hovered(window)
+                {
                     if sv_bounds.contains(&ev.position) {
                         dd.set(Some(ColorDragTarget::Sv));
                         let (h, s, v) = sv_from_pos(ev.position);
                         od(h, s, v, window, cx);
+                        cx.stop_propagation();
                     } else if hue_bounds.contains(&ev.position) {
                         dd.set(Some(ColorDragTarget::Hue));
                         let (h, s, v) = hue_from_pos(ev.position);
                         od(h, s, v, window, cx);
+                        cx.stop_propagation();
                     }
                 }
             });
@@ -269,15 +275,17 @@ where
                             om(h, s, v, window, cx);
                         } else {
                             dm.set(None);
+                            window.refresh();
                         }
                     }
                 }
             });
 
             let du = Rc::clone(&drag_up);
-            window.on_mouse_event(move |_ev: &MouseUpEvent, phase, _window, _cx| {
+            window.on_mouse_event(move |_ev: &MouseUpEvent, phase, window, _cx| {
                 if phase == DispatchPhase::Bubble && du.get().is_some() {
                     du.set(None);
+                    window.refresh();
                 }
             });
         },

@@ -17,7 +17,7 @@
 
 ---
 
-O **OpenMAD-Rust** substitui completamente o configurador web oficial da Madlions e o protótipo legado em Python/Web por uma aplicação **100% nativa em Rust** (`openmad-core` + `openmad-ui` com `iced`). O resultado é inicialização instantânea, consumo mínimo de memória, zero dependências de Electron/Chromium ou runtime Python e suporte nativo para **Linux (KDE Plasma Wayland, Hyprland, Sway/i3, X11)** e **Windows**.
+O **OpenMAD-Rust** substitui completamente o configurador web oficial da Madlions e o protótipo legado em Python/Web por uma aplicação **100% nativa em Rust** (`openmad-core` + `openmad-ui` com **GPUI**). O resultado é inicialização instantânea, consumo mínimo de memória, zero dependências de Electron/Chromium ou runtime Python e suporte nativo para **Linux (KDE Plasma Wayland, Hyprland, Sway/i3, X11)** e **Windows**.
 
 > [!NOTE]
 > Este projeto é um fork e reescrita completa em Rust inspirada na engenharia reversa de protocolo HID USB realizada pelo projeto original [acciaw/OpenMAD](https://github.com/acciaw/OpenMAD).
@@ -70,7 +70,7 @@ O projeto é dividido em dois crates principais no workspace Cargo:
    - **Autostart & Bandeja (`settings.rs`)**: Registra inicialização automática com argumento `--minimized` (via `~/.config/autostart/openmad.desktop` no Linux ou `HKCU\...\Run` no Windows).
 
 2. **`openmad-ui` (Interface Gráfica & Bandeja do Sistema)**
-   - Construída em **`iced 0.13` (`iced::daemon`)** com aceleração GPU, fonte `Inter` e diálogos nativos assíncronos (`rfd`).
+   - Construída em **`GPUI 0.3`** com aceleração GPU (wgpu/Vulkan no Linux, Direct3D 11 no Windows), fonte `Inter`, ícones `Lucide` e diálogos nativos assíncronos (`rfd`).
    - **Idioma bilíngue dinâmico (`PT` / `EN`)** alternável com um clique no cabeçalho lateral.
    - **Seletor de Cores 2D (HSV + Paleta Rápida)** que atualiza o teclado instantaneamente ao clicar ou arrastar.
    - **Osciloscópio de Curso ao Vivo & Editores Visuais**: Traçado analógico em tempo real (0.00–3.50 mm), editor visual 4×4 de **DKS**, seletor visual de **SOCD/RS** (4 modos) e **Hold-Click (MT)**, além de **Gravador de Macros** direto pelo teclado com barra de uso da flash.
@@ -185,7 +185,7 @@ openmad --help                  # exibe todas as opções disponíveis
 
 Pré-requisitos no Linux (Arch/Debian):
 - Rust & Cargo (`rustup` / `cargo`)
-- Bibliotecas de desenvolvimento: `hidapi`, `gtk3`, `libayatana-appindicator` (e `libudev` / `dbus` / `vulkan` ou OpenGL para `iced`)
+- Bibliotecas de desenvolvimento: `hidapi`, `gtk3`, `libayatana-appindicator`, `libxkbcommon`, `wayland`, `libxcb`, `fontconfig`, `vulkan` (e `libudev` / `dbus`)
 
 ```bash
 git clone https://github.com/muriloscolari/OpenMAD-Rust.git

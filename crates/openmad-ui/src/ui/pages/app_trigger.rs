@@ -1,70 +1,96 @@
-//! App Trigger page: per-application automatic profile switching.
+//! App Trigger page: per-application automatic profile switching with live foreground watcher and process picker.
 
-use crate::app::{Message, OpenMadApp};
+use crate::app::{ActivePopover, OpenMadApp};
 use crate::theme::{
-    contrast_on, elevated_card_style, ghost_button_style, input_style, pick_list_style,
-    primary_button_style, secondary_button_style, toggler_style, type_scale, FONT_MEDIUM,
-    FONT_SEMIBOLD, RED_DANGER, SP_MD, SP_SM, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    amber_warn, red_danger, text_muted, text_primary, text_secondary, type_scale,
 };
-use crate::ui::components::{badge, card, empty_state, segmented};
+use crate::ui::components::{
+    badge, card, dropdown_trigger, elevated_box, empty_state, icon_button, primary_button,
+    secondary_button, segmented, toggle_switch,
+};
 use crate::ui::icons::{icon, Icon};
-use iced::widget::{
-    button, column, container, pick_list, row, scrollable, text, text_input, toggler, Column, Row,
-    Space,
-};
-use iced::{Alignment, Color, Element, Length};
+use gpui::{Context, Div, FontWeight, Hsla, div, prelude::*, px};
+use openmad_core::paths::switcher_config_path;
+use openmad_core::sampler::DeviceCommand;
 use openmad_core::switcher::{watcher_backend_name, FallbackMode};
 
 impl OpenMadApp {
-    pub fn view_app_trigger_page(&self, accent: Color) -> Element<'_, Message> {
+    pub fn view_app_trigger_page(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
         let l = self.lang;
-        let none_lbl = l.t("(Nenhum)", "(None)").to_string();
-        let mut prof_choices = vec![none_lbl.clone()];
-        prof_choices.extend(self.profiles.iter().cloned());
         let cur_default = self
             .switcher_cfg
             .default_profile
             .clone()
-            .unwrap_or(none_lbl);
+            .unwrap_or_else(|| l.t("(Nenhum)", "(None)").to_string());
 
-        let status_actions = row![
-            badge(format!("Backend: {}", watcher_backend_name()), accent),
-            toggler(self.switcher_cfg.enabled)
-                .style(toggler_style(accent))
-                .on_toggle(Message::ToggleAutoSwitcher),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
+        let app_tog = cx.entity().clone();
+        let status_actions = div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .child(badge(format!("Backend: {}", watcher_backend_name()), accent))
+            .child(toggle_switch(
+                "switcher-enable",
+                self.switcher_cfg.enabled,
+                accent,
+                move |v, _, cx| {
+                    app_tog.update(cx, |this, cx| {
+                        this.switcher_cfg.enabled = v;
+                        let _ = this.switcher_cfg.save(&switcher_config_path());
+                        this.sampler.send(DeviceCommand::ReloadSwitcher);
+                        this.sync_tray_state();
+                        cx.notify();
+                    });
+                },
+            ));
 
-        let timing_row = row![
-            text(l.t("Debounce (ms):", "Debounce (ms):"))
-                .size(type_scale::CAPTION + 1)
-                .color(TEXT_SECONDARY),
-            text_input("400", &self.switcher_cfg.debounce_ms.to_string())
-                .on_input(Message::SwitcherDebounceChanged)
-                .width(Length::Fixed(72.0))
-                .padding([5, 8])
-                .size(type_scale::CAPTION + 1)
-                .style(input_style(accent)),
-            text(l.t("Permanência mín. (ms):", "Min Dwell (ms):"))
-                .size(type_scale::CAPTION + 1)
-                .color(TEXT_SECONDARY),
-            text_input("800", &self.switcher_cfg.min_dwell_ms.to_string())
-                .on_input(Message::SwitcherDwellChanged)
-                .width(Length::Fixed(72.0))
-                .padding([5, 8])
-                .size(type_scale::CAPTION + 1)
-                .style(input_style(accent)),
-            Space::with_width(Length::Fill),
-            text(l.t("Perfil Padrão:", "Default Profile:"))
-                .size(type_scale::BODY)
-                .color(TEXT_SECONDARY),
-            pick_list(prof_choices, Some(cur_default), Message::SetDefaultProfile)
-                .style(pick_list_style)
-                .padding([6, 10]),
-        ]
-        .spacing(SP_SM)
-        .align_y(Alignment::Center);
+        let timing_row = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_size(px(type_scale::CAPTION + 0.5))
+                            .text_color(text_secondary())
+                            .child(l.t("Debounce (ms):", "Debounce (ms):")),
+                    )
+                    .child(div().w(px(74.0)).child(self.input_debounce.clone()))
+                    .child(
+                        div()
+                            .ml(px(6.0))
+                            .text_size(px(type_scale::CAPTION + 0.5))
+                            .text_color(text_secondary())
+                            .child(l.t("Permanência mín. (ms):", "Min Dwell (ms):")),
+                    )
+                    .child(div().w(px(74.0)).child(self.input_dwell.clone())),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_size(px(type_scale::BODY))
+                            .text_color(text_secondary())
+                            .child(l.t("Perfil Padrão:", "Default Profile:")),
+                    )
+                    .child(
+                        dropdown_trigger("default-prof-btn", cur_default, 150.0).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.active_popover = Some(ActivePopover::DefaultProfile);
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+            );
 
         let fallback_modes = [
             (
@@ -77,56 +103,72 @@ impl OpenMadApp {
             ),
             (FallbackMode::Disabled, l.t("Desativado", "Disabled")),
         ];
-        let mut fallback_row = row![
-            text(l.t("Voltar ao Padrão:", "Revert to Default:"))
-                .size(type_scale::CAPTION + 1)
-                .color(TEXT_SECONDARY),
-            segmented(
+        let app_fb = cx.entity().clone();
+        let mut fallback_row = div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .text_size(px(type_scale::CAPTION + 0.5))
+                    .text_color(text_secondary())
+                    .child(l.t("Voltar ao Padrão:", "Revert to Default:")),
+            )
+            .child(segmented(
+                "fallback-mode",
                 &fallback_modes,
                 self.switcher_cfg.fallback_mode,
                 accent,
-                Message::SetFallbackMode,
-            ),
-        ]
-        .spacing(SP_SM)
-        .align_y(Alignment::Center);
+                move |m, _, cx| {
+                    app_fb.update(cx, |this, cx| this.set_fallback_mode(m, cx));
+                },
+            ));
 
         if self.switcher_cfg.fallback_mode != FallbackMode::Disabled
             && self.switcher_cfg.default_profile.is_none()
         {
-            fallback_row = fallback_row.push(
-                text(l.t(
-                    "Defina um Perfil Padrão acima.",
-                    "Pick a Default Profile above.",
-                ))
-                .size(type_scale::CAPTION)
-                .color(crate::theme::AMBER_WARN),
+            fallback_row = fallback_row.child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(amber_warn())
+                    .child(l.t("Defina um Perfil Padrão acima.", "Pick a Default Profile above.")),
             );
         }
 
-        let status_body = column![
-            row![
-                icon(Icon::AppWindow, 14, accent),
-                text(l.t("App em foco:", "Foreground App:"))
-                    .size(type_scale::BODY)
-                    .color(TEXT_SECONDARY),
-                text(
-                    self.snap
-                        .foreground_exe
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("—"),
-                )
-                .size(type_scale::BODY)
-                .font(FONT_SEMIBOLD)
-                .color(accent),
-            ]
-            .spacing(SP_SM)
-            .align_y(Alignment::Center),
-            timing_row,
-            fallback_row,
-        ]
-        .spacing(SP_SM);
+        let status_body = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(icon(Icon::AppWindow, 14.0, accent))
+                    .child(
+                        div()
+                            .text_size(px(type_scale::BODY))
+                            .text_color(text_secondary())
+                            .child(l.t("App em foco:", "Foreground App:")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(type_scale::BODY))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(accent)
+                            .child(
+                                self.snap
+                                    .foreground_exe
+                                    .as_deref()
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or("—")
+                                    .to_string(),
+                            ),
+                    ),
+            )
+            .child(timing_row)
+            .child(fallback_row);
 
         let status_card = card(
             l.t("Troca Automática por App", "Auto-Switcher"),
@@ -137,87 +179,75 @@ impl OpenMadApp {
                 )
                 .to_string(),
             ),
-            Some(status_actions.into()),
-            status_body.into(),
+            Some(status_actions.into_any_element()),
+            status_body.into_any_element(),
         );
 
-        let mut proc_row = Row::new().spacing(6);
-        for p in self.processes.iter().take(16) {
-            proc_row = proc_row.push(
-                button(
-                    row![
-                        icon(Icon::Plus, 11, accent),
-                        text(p.exe.clone()).size(type_scale::CAPTION),
-                    ]
-                    .spacing(5)
-                    .align_y(Alignment::Center),
-                )
-                .padding([5, 10])
-                .style(secondary_button_style)
-                .on_press(Message::PickRunningProcess(p.exe.clone())),
+        let mut proc_chips = div().flex().items_center().gap(px(6.0)).flex_wrap().w_full();
+        for (idx, p) in self.processes.iter().take(16).enumerate() {
+            let exe = p.exe.clone();
+            proc_chips = proc_chips.child(
+                secondary_button(format!("proc-chip-{idx}"), p.exe.clone(), Some(Icon::Plus))
+                    .h(px(26.0))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.pick_running_process(exe.clone(), cx);
+                    })),
             );
         }
 
-        let add_body = column![
-            row![
-                text_input(
-                    l.t("Executável (ex: cs2, vivaldi-bin)", "Executable (e.g. cs2, firefox)"),
-                    &self.trigger_exe,
-                )
-                .on_input(Message::TriggerExeChanged)
-                .style(input_style(accent)),
-                button(text(l.t("Procurar…", "Browse…")).size(type_scale::CAPTION + 1))
-                    .padding([8, 12])
-                    .style(secondary_button_style)
-                    .on_press(Message::BrowseTriggerExe),
-                text_input(
-                    l.t("Título da janela (opcional, aceita *)", "Window Title (optional, * glob)"),
-                    &self.trigger_title,
-                )
-                .on_input(Message::TriggerTitleChanged)
-                .style(input_style(accent)),
-                button(
-                    row![
-                        icon(Icon::Plus, 13, contrast_on(accent)),
-                        text(l.t("Adicionar Regra", "Add Rule"))
-                            .size(type_scale::BODY)
-                            .font(FONT_MEDIUM),
-                    ]
-                    .spacing(6)
-                    .align_y(Alignment::Center),
-                )
-                .padding([8, 14])
-                .style(primary_button_style(accent))
-                .on_press(Message::AddTriggerRule),
-            ]
-            .spacing(SP_SM),
-            row![
-                text(l.t(
-                    "Janelas abertas (clique para preencher):",
-                    "Running windows (click to fill):",
-                ))
-                .size(type_scale::CAPTION + 1)
-                .color(TEXT_SECONDARY),
-                Space::with_width(Length::Fill),
-                button(
-                    row![
-                        icon(Icon::Refresh, 12, TEXT_SECONDARY),
-                        text(l.t("Atualizar Janelas", "Refresh"))
-                            .size(type_scale::CAPTION),
-                    ]
-                    .spacing(5)
-                    .align_y(Alignment::Center),
-                )
-                .padding([4, 10])
-                .style(secondary_button_style)
-                .on_press(Message::RefreshProcesses),
-            ]
-            .align_y(Alignment::Center),
-            scrollable(proc_row).direction(scrollable::Direction::Horizontal(
-                scrollable::Scrollbar::default(),
-            )),
-        ]
-        .spacing(SP_SM);
+        let add_body = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .w_full()
+                    .child(div().flex_1().child(self.input_trigger_exe.clone()))
+                    .child(
+                        secondary_button("browse-exe", l.t("Procurar…", "Browse…"), None)
+                            .on_click(cx.listener(|this, _, _, cx| this.browse_trigger_exe(cx))),
+                    )
+                    .child(div().flex_1().child(self.input_trigger_title.clone()))
+                    .child(
+                        primary_button(
+                            "add-rule-btn",
+                            l.t("Adicionar Regra", "Add Rule"),
+                            Some(Icon::Plus),
+                            accent,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.add_trigger_rule(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .child(
+                        div()
+                            .text_size(px(type_scale::CAPTION + 0.5))
+                            .text_color(text_secondary())
+                            .child(l.t(
+                                "Janelas abertas (clique para preencher):",
+                                "Running windows (click to fill):",
+                            )),
+                    )
+                    .child(
+                        secondary_button(
+                            "refresh-procs",
+                            l.t("Atualizar Janelas", "Refresh"),
+                            Some(Icon::Refresh),
+                        )
+                        .h(px(26.0))
+                        .on_click(cx.listener(|this, _, _, cx| this.refresh_processes(cx))),
+                    ),
+            )
+            .child(proc_chips);
 
         let add_card = card(
             format!(
@@ -230,10 +260,10 @@ impl OpenMadApp {
             ),
             None,
             None,
-            add_body.into(),
+            add_body.into_any_element(),
         );
 
-        let rules_body: Element<'_, Message> = if self.switcher_cfg.rules.is_empty() {
+        let rules_body = if self.switcher_cfg.rules.is_empty() {
             empty_state(
                 Icon::AppWindow,
                 l.t("Nenhuma regra configurada", "No rules configured yet"),
@@ -242,73 +272,133 @@ impl OpenMadApp {
                     "Click a running window above, browse an executable, or type a name to bind a profile.",
                 ),
                 None,
-                None,
                 accent,
             )
         } else {
             let total = self.switcher_cfg.rules.len();
-            let mut rules_col = Column::new().spacing(6);
+            let mut col = div().flex().flex_col().gap(px(6.0)).w_full();
             for (i, r) in self.switcher_cfg.rules.iter().enumerate() {
                 let title_str = if r.title.is_empty() {
                     "—".to_string()
                 } else {
                     r.title.clone()
                 };
-                let mut rule_row = row![
-                    icon(Icon::AppWindow, 14, accent),
-                    text(&r.exe)
-                        .size(type_scale::BODY)
-                        .font(FONT_SEMIBOLD)
-                        .color(TEXT_PRIMARY)
-                        .width(Length::Fixed(180.0)),
-                    text(title_str)
-                        .size(type_scale::CAPTION + 1)
-                        .color(TEXT_MUTED)
-                        .width(Length::Fill),
-                    badge(&r.profile, accent),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center);
 
+                let mut controls = div().flex().items_center().gap(px(4.0));
                 if i > 0 {
-                    rule_row = rule_row.push(
-                        button(icon(Icon::ChevronUp, 13, TEXT_SECONDARY))
-                            .padding([4, 6])
-                            .style(ghost_button_style)
-                            .on_press(Message::MoveTriggerRuleUp(i)),
+                    controls = controls.child(
+                        icon_button(
+                            format!("rule-up-{i}"),
+                            Icon::ChevronUp,
+                            13.0,
+                            text_secondary(),
+                            true,
+                        )
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if i > 0 && i < this.switcher_cfg.rules.len() {
+                                this.switcher_cfg.rules.swap(i - 1, i);
+                                let _ = this.switcher_cfg.save(&switcher_config_path());
+                                this.sampler.send(DeviceCommand::ReloadSwitcher);
+                                cx.notify();
+                            }
+                        })),
                     );
                 }
                 if i + 1 < total {
-                    rule_row = rule_row.push(
-                        button(icon(Icon::ChevronDown, 13, TEXT_SECONDARY))
-                            .padding([4, 6])
-                            .style(ghost_button_style)
-                            .on_press(Message::MoveTriggerRuleDown(i)),
+                    controls = controls.child(
+                        icon_button(
+                            format!("rule-dn-{i}"),
+                            Icon::ChevronDown,
+                            13.0,
+                            text_secondary(),
+                            true,
+                        )
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if i + 1 < this.switcher_cfg.rules.len() {
+                                this.switcher_cfg.rules.swap(i, i + 1);
+                                let _ = this.switcher_cfg.save(&switcher_config_path());
+                                this.sampler.send(DeviceCommand::ReloadSwitcher);
+                                cx.notify();
+                            }
+                        })),
                     );
                 }
-                rule_row = rule_row.push(
-                    button(icon(Icon::Trash, 13, RED_DANGER))
-                        .padding([4, 8])
-                        .style(ghost_button_style)
-                        .on_press(Message::RemoveTriggerRule(i)),
+                controls = controls.child(
+                    icon_button(
+                        format!("rule-del-{i}"),
+                        Icon::Trash,
+                        13.0,
+                        red_danger(),
+                        true,
+                    )
+                    .w(px(26.0))
+                    .h(px(26.0))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if i < this.switcher_cfg.rules.len() {
+                            this.switcher_cfg.rules.remove(i);
+                            let _ = this.switcher_cfg.save(&switcher_config_path());
+                            this.sync_profile_triggers_from_switcher();
+                            this.sampler.send(DeviceCommand::ReloadSwitcher);
+                            cx.notify();
+                        }
+                    })),
                 );
 
-                rules_col = rules_col.push(
-                    container(rule_row.padding([8, 12])).style(elevated_card_style),
+                col = col.child(
+                    elevated_box()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .w_full()
+                        .px(px(12.0))
+                        .py(px(8.0))
+                        .child(icon(Icon::AppWindow, 14.0, accent))
+                        .child(
+                            div()
+                                .w(px(180.0))
+                                .flex_shrink_0()
+                                .text_size(px(type_scale::BODY))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(text_primary())
+                                .truncate()
+                                .child(r.exe.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(type_scale::CAPTION + 0.5))
+                                .text_color(text_muted())
+                                .truncate()
+                                .child(title_str),
+                        )
+                        .child(badge(r.profile.clone(), accent))
+                        .child(controls),
                 );
             }
-            rules_col.into()
+            col
         };
 
         let rules_card = card(
-            l.t("Regras Configuradas (ordem de prioridade)", "Configured Rules (priority order)"),
+            l.t(
+                "Regras Configuradas (ordem de prioridade)",
+                "Configured Rules (priority order)",
+            ),
             None,
             None,
-            rules_body,
+            rules_body.into_any_element(),
         );
 
-        column![status_card, add_card, rules_card]
-            .spacing(SP_MD)
-            .into()
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .w_full()
+            .child(status_card)
+            .child(add_card)
+            .child(rules_card)
     }
 }

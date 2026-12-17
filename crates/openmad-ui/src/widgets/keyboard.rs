@@ -1,17 +1,21 @@
-//! Interactive 3D-sculpted keyboard matrix widget using iced::widget::Canvas.
+//! Interactive 3D-sculpted CNC keyboard matrix widget rendered directly on GPU via GPUI canvas.
 
 use crate::theme::{
-    with_alpha, AMBER_WARN, BORDER_STRONG, BORDER_SUBTLE, FONT_INTER, FONT_MEDIUM, FONT_SEMIBOLD,
-    GREEN_OK, TEXT_PRIMARY, TEXT_SECONDARY,
+    amber_warn, border_strong, border_subtle, cyan_rt, font_inter, green_ok, mix_hsla, rgb8,
+    text_primary, text_secondary, with_alpha,
 };
 use crate::widgets::color_picker::hsv_to_rgb;
-use iced::mouse;
-use iced::widget::canvas::{self, Canvas, Frame, Geometry, Path, Stroke, Text};
-use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
+use gpui::{
+    BorderStyle, Bounds, Corners, DispatchPhase, Edges, Font, FontWeight, Hsla, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, SharedString, Size, Styled, TextAlign,
+    TextRun, canvas, div, hsla, linear_color_stop, linear_gradient, point, px, quad, size,
+};
 use openmad_core::features::{AdvancedKey, RapidTrigger};
 use openmad_core::keycodes;
 use openmad_core::protocol::AdvancedKeyMode;
+use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy)]
 pub struct KeyCap {
@@ -28,10 +32,13 @@ pub enum BoardViewMode {
     Advanced,
 }
 
-#[derive(Debug, Clone)]
-pub enum KeyboardEvent {
-    ClickKey { index: usize, toggle: bool },
+#[derive(Debug, Clone, Copy)]
+pub struct KeyboardEvent {
+    pub index: usize,
+    pub toggle: bool,
 }
+
+pub type HoverKeyState = Rc<Cell<Option<usize>>>;
 
 pub fn build_layout(rows: usize, cols: usize, populated: &[bool]) -> Vec<Vec<KeyCap>> {
     if rows == 5 && cols == 15 {
@@ -159,478 +166,513 @@ fn layout_60() -> Vec<Vec<KeyCap>> {
     ]
 }
 
-fn actuation_heatmap_color(apc: f32) -> Color {
+pub fn actuation_heatmap_color(apc: f32) -> Hsla {
     if apc <= 0.80 {
-        // Ultra-sensitive: cyan-blue
-        Color::from_rgb(0.18, 0.68, 0.98)
+        rgb8(46, 173, 250) // cyan-blue
     } else if apc <= 1.60 {
-        // Gaming: emerald
-        Color::from_rgb(0.24, 0.80, 0.48)
+        rgb8(61, 204, 122) // emerald
     } else if apc <= 2.30 {
-        // Balanced: muted slate
-        Color::from_rgb(0.55, 0.58, 0.66)
+        rgb8(140, 148, 168) // slate
     } else {
-        // Deep: amber-orange
-        Color::from_rgb(0.96, 0.62, 0.16)
+        rgb8(245, 158, 41) // amber-orange
     }
 }
 
-pub struct KeyboardCanvas<'a> {
+pub struct KeyboardRenderData {
     pub rows: usize,
     pub cols: usize,
-    pub populated: &'a [bool],
-    pub selected: &'a BTreeSet<usize>,
+    pub populated: Vec<bool>,
+    pub selected: BTreeSet<usize>,
     pub mode: BoardViewMode,
     pub layer: usize,
-    pub keymap: &'a [u8],
-    pub actuation: &'a [f32],
-    pub rapid_trigger: &'a [RapidTrigger],
-    pub trip_mm: &'a [f32],
-    pub adc_raw: &'a [u16],
+    pub keymap: Vec<u8>,
+    pub actuation: Vec<f32>,
+    pub rapid_trigger: Vec<RapidTrigger>,
+    pub trip_mm: Vec<f32>,
+    pub adc_raw: Vec<u16>,
     pub calibration_view: bool,
-    pub key_colors: &'a [[u8; 3]],
+    pub key_colors: Vec<[u8; 3]>,
     pub light_effect: u8,
     pub light_color: [u8; 3],
-    pub advanced_keys: &'a [AdvancedKey],
+    pub advanced_keys: Vec<AdvancedKey>,
     pub adv_pair_highlight: Option<((usize, usize), (usize, usize))>,
-    pub accent: Color,
+    pub accent: Hsla,
 }
 
-#[derive(Default)]
-pub struct KeyboardCanvasState {
-    hovered: Option<usize>,
-    modifiers: iced::keyboard::Modifiers,
-}
+fn compute_key_rects(
+    layout: &[Vec<KeyCap>],
+    cols: usize,
+    bounds: Bounds<Pixels>,
+) -> Vec<(usize, Bounds<Pixels>)> {
+    let bw = f32::from(bounds.size.width);
+    let bh = f32::from(bounds.size.height);
+    let ox = f32::from(bounds.origin.x);
+    let oy = f32::from(bounds.origin.y);
 
-impl<'a> KeyboardCanvas<'a> {
-    pub fn view<M: 'a>(
-        self,
-        on_event: impl Fn(KeyboardEvent) -> M + 'a,
-    ) -> Element<'a, M> {
-        let layout = build_layout(self.rows, self.cols, self.populated);
-        let height = ((self.rows as f32) * 42.0 + 22.0).min(242.0);
-        Canvas::new(KeyboardProgram {
-            data: self,
-            layout,
-            on_event: Box::new(on_event),
-        })
-        .width(Length::Fill)
-        .height(Length::Fixed(height))
-        .into()
+    let pad = 14.0_f32;
+    let gap = 5.0_f32;
+    let max_u: f32 = layout
+        .iter()
+        .map(|r| r.iter().map(|k| k.width_u).sum::<f32>())
+        .fold(15.0_f32, f32::max);
+    let avail_w = (bw - pad * 2.0).max(200.0);
+    let unit = ((avail_w - (max_u - 1.0) * gap) / max_u).clamp(24.0, 56.0);
+    let row_h = ((bh - pad * 2.0 - gap * (layout.len().saturating_sub(1) as f32))
+        / (layout.len().max(1) as f32))
+        .clamp(28.0, 46.0);
+
+    let total_w = max_u * unit;
+    let start_x = ox + ((bw - total_w) * 0.5).max(pad);
+    let total_h = (layout.len() as f32) * row_h + (layout.len().saturating_sub(1) as f32) * gap;
+    let start_y = oy + ((bh - total_h) * 0.5).max(pad);
+
+    let mut rects = Vec::new();
+    for (r_idx, row) in layout.iter().enumerate() {
+        let mut x = start_x;
+        let y = start_y + (r_idx as f32) * (row_h + gap);
+        for k in row {
+            let w = (k.width_u * unit - gap).max(14.0);
+            let idx = k.row * cols + k.col;
+            rects.push((
+                idx,
+                Bounds::new(point(px(x), px(y)), size(px(w), px(row_h))),
+            ));
+            x += k.width_u * unit;
+        }
     }
+    rects
 }
 
-struct KeyboardProgram<'a, M> {
-    data: KeyboardCanvas<'a>,
-    layout: Vec<Vec<KeyCap>>,
-    on_event: Box<dyn Fn(KeyboardEvent) -> M + 'a>,
-}
+pub fn render_keyboard<F>(
+    data: KeyboardRenderData,
+    hover_state: HoverKeyState,
+    on_event: F,
+) -> gpui::Div
+where
+    F: Fn(KeyboardEvent, &mut gpui::Window, &mut gpui::App) + 'static + Clone,
+{
+    let layout = build_layout(data.rows, data.cols, &data.populated);
+    let height = ((data.rows as f32) * 44.0 + 28.0).min(254.0);
+    let hovered_now = hover_state.get();
+    let hover_move = Rc::clone(&hover_state);
 
-impl<'a, M> KeyboardProgram<'a, M> {
-    fn key_rects(&self, bounds: Size) -> Vec<(usize, Rectangle)> {
-        let pad = 12.0;
-        let gap = 5.0;
-        let max_u: f32 = self
-            .layout
-            .iter()
-            .map(|r| r.iter().map(|k| k.width_u).sum::<f32>())
-            .fold(15.0_f32, f32::max);
-        let avail_w = (bounds.width - pad * 2.0).max(200.0);
-        let unit = ((avail_w - (max_u - 1.0) * gap) / max_u).clamp(24.0, 52.0);
-        let row_h = ((bounds.height - pad * 2.0 - gap * (self.layout.len().saturating_sub(1) as f32))
-            / (self.layout.len().max(1) as f32))
-            .clamp(26.0, 44.0);
+    let board = canvas(
+        move |_bounds, _window, _cx| {},
+        move |bounds, _, window, cx| {
+            // Recessed CNC anodized aluminum chassis
+            let chassis_bg = linear_gradient(
+                180.0,
+                linear_color_stop(rgb8(13, 14, 20), 0.0),
+                linear_color_stop(rgb8(9, 10, 15), 1.0),
+            );
+            window.paint_quad(quad(
+                bounds,
+                Corners::all(px(14.0)),
+                chassis_bg,
+                Edges::all(px(1.0)),
+                border_subtle(),
+                BorderStyle::Solid,
+            ));
 
-        let total_w = max_u * unit;
-        let start_x = ((bounds.width - total_w) * 0.5).max(pad);
-        let total_h = (self.layout.len() as f32) * row_h
-            + (self.layout.len().saturating_sub(1) as f32) * gap;
-        let start_y = ((bounds.height - total_h) * 0.5).max(pad);
+            // Inner subtle bevel rim at top of chassis
+            window.paint_quad(quad(
+                Bounds::new(
+                    point(bounds.origin.x + px(14.0), bounds.origin.y + px(1.0)),
+                    size(bounds.size.width - px(28.0), px(1.0)),
+                ),
+                Corners::all(px(0.0)),
+                hsla(0.0, 0.0, 1.0, 0.06),
+                Edges::all(px(0.0)),
+                hsla(0.0, 0.0, 0.0, 0.0),
+                BorderStyle::Solid,
+            ));
 
-        let mut rects = Vec::new();
-        for (r_idx, row) in self.layout.iter().enumerate() {
-            let mut x = start_x;
-            let y = start_y + (r_idx as f32) * (row_h + gap);
-            for k in row {
-                let w = k.width_u * unit - gap;
-                let idx = k.row * self.data.cols + k.col;
-                rects.push((
-                    idx,
-                    Rectangle::new(Point::new(x, y), Size::new(w.max(12.0), row_h)),
+            let rects = compute_key_rects(&layout, data.cols.max(1), bounds);
+            let decoded_km = if !data.keymap.is_empty() {
+                keycodes::decode_keymap(&data.keymap, data.layer, data.rows, data.cols)
+            } else {
+                Vec::new()
+            };
+
+            let font_med = Font {
+                family: font_inter(),
+                weight: FontWeight::MEDIUM,
+                ..Default::default()
+            };
+            let font_semi = Font {
+                family: font_inter(),
+                weight: FontWeight::SEMIBOLD,
+                ..Default::default()
+            };
+            let font_reg = Font {
+                family: font_inter(),
+                weight: FontWeight::NORMAL,
+                ..Default::default()
+            };
+
+            for &(idx, rect) in &rects {
+                let is_selected = data.selected.contains(&idx);
+                let is_hovered = hovered_now == Some(idx);
+
+                let r = idx / data.cols.max(1);
+                let c = idx % data.cols.max(1);
+
+                let lighting_rgb: Option<[u8; 3]> = if data.mode == BoardViewMode::Lighting {
+                    match data.light_effect {
+                        0 => None,
+                        1 => data.key_colors.get(idx).copied(),
+                        4 | 5 | 13 | 19 | 23 | 25 | 30 | 39 => {
+                            let hue = ((c as f32 + r as f32 * 0.42) / (data.cols.max(1) as f32))
+                                * 360.0;
+                            let (rr, gg, bb) = hsv_to_rgb(hue, 0.88, 1.0);
+                            Some([rr, gg, bb])
+                        }
+                        _ => Some(data.light_color),
+                    }
+                } else {
+                    None
+                };
+
+                // Underglow halo in Lighting mode or when selected
+                if let Some([lr, lg, lb]) = lighting_rgb {
+                    if lr > 8 || lg > 8 || lb > 8 {
+                        let glow_bounds = Bounds::new(
+                            point(rect.origin.x - px(1.5), rect.origin.y - px(1.0)),
+                            Size::new(rect.size.width + px(3.0), rect.size.height + px(2.5)),
+                        );
+                        window.paint_quad(quad(
+                            glow_bounds,
+                            Corners::all(px(9.0)),
+                            with_alpha(rgb8(lr, lg, lb), 0.22),
+                            Edges::all(px(0.0)),
+                            hsla(0.0, 0.0, 0.0, 0.0),
+                            BorderStyle::Solid,
+                        ));
+                    }
+                } else if is_selected {
+                    let glow_bounds = Bounds::new(
+                        point(rect.origin.x - px(1.5), rect.origin.y - px(1.0)),
+                        Size::new(rect.size.width + px(3.0), rect.size.height + px(2.5)),
+                    );
+                    window.paint_quad(quad(
+                        glow_bounds,
+                        Corners::all(px(9.0)),
+                        with_alpha(data.accent, 0.26),
+                        Edges::all(px(0.0)),
+                        hsla(0.0, 0.0, 0.0, 0.0),
+                        BorderStyle::Solid,
+                    ));
+                }
+
+                // Layer 1: Keycap 3D skirt / bottom bezel
+                let mut skirt_color = if is_selected {
+                    with_alpha(data.accent, 0.55)
+                } else if is_hovered {
+                    rgb8(36, 39, 51)
+                } else {
+                    rgb8(21, 22, 30)
+                };
+                if let Some([lr, lg, lb]) = lighting_rgb {
+                    if lr > 0 || lg > 0 || lb > 0 {
+                        skirt_color = mix_hsla(skirt_color, rgb8(lr, lg, lb), 0.45);
+                    }
+                }
+
+                // Advanced badge check
+                let mut adv_badge: Option<(&'static str, Hsla)> = None;
+                if data.mode == BoardViewMode::Advanced {
+                    for ak in &data.advanced_keys {
+                        if !ak.is_active() {
+                            continue;
+                        }
+                        let is_k1 = ak.key1_row as usize == r && ak.key1_col as usize == c;
+                        let is_k2 = ak.key2_row as usize == r && ak.key2_col as usize == c;
+                        if is_k1 || is_k2 {
+                            let lbl = match ak.mode {
+                                AdvancedKeyMode::Rs => "RS",
+                                AdvancedKeyMode::Oks => "OKS",
+                                AdvancedKeyMode::None => "",
+                                _ => "SOCD",
+                            };
+                            adv_badge = Some((lbl, amber_warn()));
+                            break;
+                        }
+                    }
+                    if let Some(((k1r, k1c), (k2r, k2c))) = data.adv_pair_highlight {
+                        if r == k1r && c == k1c {
+                            adv_badge = Some(("K1", data.accent));
+                        } else if r == k2r && c == k2c {
+                            adv_badge = Some(("K2", green_ok()));
+                        }
+                    }
+                }
+
+                let border_color = if is_selected {
+                    data.accent
+                } else if let Some((_, col)) = adv_badge {
+                    col
+                } else if is_hovered {
+                    border_strong()
+                } else {
+                    border_subtle()
+                };
+                let border_w = if is_selected || adv_badge.is_some() {
+                    px(1.8)
+                } else {
+                    px(1.0)
+                };
+
+                window.paint_quad(quad(
+                    rect,
+                    Corners::all(px(7.5)),
+                    skirt_color,
+                    Edges::all(border_w),
+                    border_color,
+                    BorderStyle::Solid,
                 ));
-                x += k.width_u * unit;
-            }
-        }
-        rects
-    }
-}
 
-impl<'a, M> canvas::Program<M> for KeyboardProgram<'a, M> {
-    type State = KeyboardCanvasState;
+                // Layer 2: Sculpted inner keycap dish
+                let top_rect = Bounds::new(
+                    point(rect.origin.x + px(2.5), rect.origin.y + px(1.5)),
+                    Size::new(
+                        (rect.size.width - px(5.0)).max(px(6.0)),
+                        (rect.size.height - px(5.5)).max(px(6.0)),
+                    ),
+                );
 
-    fn update(
-        &self,
-        state: &mut Self::State,
-        event: canvas::Event,
-        bounds: Rectangle,
-        cursor: mouse::Cursor,
-    ) -> (iced::event::Status, Option<M>) {
-        match event {
-            canvas::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(mods)) => {
-                state.modifiers = mods;
-                (iced::event::Status::Ignored, None)
-            }
-            canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
-                let next_hover = cursor.position_in(bounds).and_then(|pos| {
-                    self.key_rects(bounds.size())
-                        .into_iter()
-                        .find(|(_, r)| r.contains(pos))
-                        .map(|(i, _)| i)
-                });
-                if next_hover != state.hovered {
-                    state.hovered = next_hover;
-                    return (iced::event::Status::Captured, None);
-                }
-                (iced::event::Status::Ignored, None)
-            }
-            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                if let Some(pos) = cursor.position_in(bounds) {
-                    if let Some((idx, _)) = self
-                        .key_rects(bounds.size())
-                        .into_iter()
-                        .find(|(_, r)| r.contains(pos))
-                    {
-                        let toggle = state.modifiers.control()
-                            || state.modifiers.logo()
-                            || state.modifiers.shift();
-                        return (
-                            iced::event::Status::Captured,
-                            Some((self.on_event)(KeyboardEvent::ClickKey { index: idx, toggle })),
-                        );
+                let mut top_bg = if is_selected {
+                    mix_hsla(rgb8(30, 32, 42), data.accent, 0.28)
+                } else if is_hovered {
+                    rgb8(48, 51, 66)
+                } else {
+                    rgb8(35, 37, 48)
+                };
+
+                if let Some([lr, lg, lb]) = lighting_rgb {
+                    if lr > 0 || lg > 0 || lb > 0 {
+                        top_bg = mix_hsla(top_bg, rgb8(lr, lg, lb), 0.34);
                     }
                 }
-                (iced::event::Status::Ignored, None)
-            }
-            _ => (iced::event::Status::Ignored, None),
-        }
-    }
 
-    fn draw(
-        &self,
-        state: &Self::State,
-        renderer: &Renderer,
-        _theme: &Theme,
-        bounds: Rectangle,
-        _cursor: mouse::Cursor,
-    ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
-
-        // Recessed CNC aluminum chassis tray
-        let chassis = Path::rounded_rectangle(Point::ORIGIN, bounds.size(), 14.0.into());
-        frame.fill(&chassis, Color::from_rgb(0.063, 0.063, 0.078));
-        frame.stroke(
-            &chassis,
-            Stroke::default().with_color(BORDER_SUBTLE).with_width(1.0),
-        );
-
-        let rects = self.key_rects(bounds.size());
-        let decoded_km = if !self.data.keymap.is_empty() {
-            keycodes::decode_keymap(
-                self.data.keymap,
-                self.data.layer,
-                self.data.rows,
-                self.data.cols,
-            )
-        } else {
-            Vec::new()
-        };
-
-        for (idx, rect) in rects {
-            let is_selected = self.data.selected.contains(&idx);
-            let is_hovered = state.hovered == Some(idx);
-
-            let r = idx / self.data.cols;
-            let c = idx % self.data.cols;
-
-            let lighting_rgb: Option<[u8; 3]> = if self.data.mode == BoardViewMode::Lighting {
-                match self.data.light_effect {
-                    0 => None,
-                    1 => self.data.key_colors.get(idx).copied(),
-                    4 | 5 | 13 | 19 | 23 | 25 | 30 | 39 => {
-                        let hue =
-                            ((c as f32 + r as f32 * 0.4) / (self.data.cols.max(1) as f32)) * 360.0;
-                        let (rr, gg, bb) = hsv_to_rgb(hue, 0.85, 1.0);
-                        Some([rr, gg, bb])
-                    }
-                    _ => Some(self.data.light_color),
-                }
-            } else {
-                None
-            };
-
-            // Layer 1: Keycap 3D skirt / bottom bezel (darker)
-            let cap_path = Path::rounded_rectangle(rect.position(), rect.size(), 7.0.into());
-            let mut skirt_color = if is_selected {
-                with_alpha(self.data.accent, 0.45)
-            } else if is_hovered {
-                Color::from_rgb(0.145, 0.145, 0.175)
-            } else {
-                Color::from_rgb(0.090, 0.090, 0.112)
-            };
-            if let Some([lr, lg, lb]) = lighting_rgb {
-                if lr > 0 || lg > 0 || lb > 0 {
-                    skirt_color = Color::from_rgb(
-                        skirt_color.r * 0.55 + (lr as f32 / 255.0) * 0.45,
-                        skirt_color.g * 0.55 + (lg as f32 / 255.0) * 0.45,
-                        skirt_color.b * 0.55 + (lb as f32 / 255.0) * 0.45,
-                    );
-                }
-            }
-            frame.fill(&cap_path, skirt_color);
-
-            // Layer 2: Sculpted keycap top dish (offset up by 1.5px, leaving 3.5px bottom skirt)
-            let top_rect = Rectangle::new(
-                Point::new(rect.x + 2.5, rect.y + 1.5),
-                Size::new((rect.width - 5.0).max(6.0), (rect.height - 5.5).max(6.0)),
-            );
-            let top_path = Path::rounded_rectangle(top_rect.position(), top_rect.size(), 5.5.into());
-            let mut top_bg = if is_selected {
-                Color::from_rgb(
-                    0.12 + self.data.accent.r * 0.24,
-                    0.12 + self.data.accent.g * 0.24,
-                    0.14 + self.data.accent.b * 0.24,
-                )
-            } else if is_hovered {
-                Color::from_rgb(0.22, 0.22, 0.27)
-            } else {
-                Color::from_rgb(0.155, 0.155, 0.190)
-            };
-
-            // Lighting glow tint across keycap surface
-            if let Some([lr, lg, lb]) = lighting_rgb {
-                if lr > 0 || lg > 0 || lb > 0 {
-                    top_bg = Color::from_rgb(
-                        top_bg.r * 0.68 + (lr as f32 / 255.0) * 0.32,
-                        top_bg.g * 0.68 + (lg as f32 / 255.0) * 0.32,
-                        top_bg.b * 0.68 + (lb as f32 / 255.0) * 0.32,
-                    );
-                }
-            }
-
-            // Performance heatmap or calibration tint
-            if self.data.mode == BoardViewMode::Performance {
-                if self.data.calibration_view {
-                    let is_cal = self.data.populated.get(idx).copied().unwrap_or(false);
-                    let cal_tint = if is_cal { GREEN_OK } else { AMBER_WARN };
-                    top_bg = Color::from_rgb(
-                        top_bg.r * 0.80 + cal_tint.r * 0.20,
-                        top_bg.g * 0.80 + cal_tint.g * 0.20,
-                        top_bg.b * 0.80 + cal_tint.b * 0.20,
-                    );
-                } else if let Some(&apc) = self.data.actuation.get(idx) {
-                    let heat = actuation_heatmap_color(apc);
-                    top_bg = Color::from_rgb(
-                        top_bg.r * 0.84 + heat.r * 0.16,
-                        top_bg.g * 0.84 + heat.g * 0.16,
-                        top_bg.b * 0.84 + heat.b * 0.16,
-                    );
-                }
-            }
-
-            // Advanced mode bound-key badge & active pair highlight
-            let mut adv_badge: Option<(&'static str, Color)> = None;
-            if self.data.mode == BoardViewMode::Advanced {
-                for ak in self.data.advanced_keys {
-                    if !ak.is_active() {
-                        continue;
-                    }
-                    let is_k1 = ak.key1_row as usize == r && ak.key1_col as usize == c;
-                    let is_k2 = ak.key2_row as usize == r && ak.key2_col as usize == c;
-                    if is_k1 || is_k2 {
-                        let lbl = match ak.mode {
-                            AdvancedKeyMode::Rs => "RS",
-                            AdvancedKeyMode::Oks => "OKS",
-                            AdvancedKeyMode::None => "",
-                            _ => "SOCD",
-                        };
-                        adv_badge = Some((lbl, AMBER_WARN));
-                        break;
+                if data.mode == BoardViewMode::Performance {
+                    if data.calibration_view {
+                        let is_cal = data.populated.get(idx).copied().unwrap_or(false);
+                        let cal_tint = if is_cal { green_ok() } else { amber_warn() };
+                        top_bg = mix_hsla(top_bg, cal_tint, 0.20);
+                    } else if let Some(&apc) = data.actuation.get(idx) {
+                        top_bg = mix_hsla(top_bg, actuation_heatmap_color(apc), 0.17);
                     }
                 }
-                if let Some(((k1r, k1c), (k2r, k2c))) = self.data.adv_pair_highlight {
-                    if r == k1r && c == k1c {
-                        adv_badge = Some(("K1", self.data.accent));
-                    } else if r == k2r && c == k2c {
-                        adv_badge = Some(("K2", GREEN_OK));
-                    }
-                }
+
                 if let Some((_, col)) = adv_badge {
-                    top_bg = Color::from_rgb(
-                        top_bg.r * 0.72 + col.r * 0.28,
-                        top_bg.g * 0.72 + col.g * 0.28,
-                        top_bg.b * 0.72 + col.b * 0.28,
-                    );
+                    top_bg = mix_hsla(top_bg, col, 0.26);
                 }
-            }
 
-            frame.fill(&top_path, top_bg);
+                let top_dish_grad = linear_gradient(
+                    180.0,
+                    linear_color_stop(mix_hsla(top_bg, hsla(0.0, 0.0, 1.0, 1.0), 0.06), 0.0),
+                    linear_color_stop(top_bg, 1.0),
+                );
+                window.paint_quad(quad(
+                    top_rect,
+                    Corners::all(px(5.5)),
+                    top_dish_grad,
+                    Edges::all(px(0.0)),
+                    hsla(0.0, 0.0, 0.0, 0.0),
+                    BorderStyle::Solid,
+                ));
 
-            // Subtle top-edge specular highlight for 3D keycap feel
-            let highlight = Path::line(
-                Point::new(top_rect.x + 4.0, top_rect.y + 0.8),
-                Point::new(top_rect.x + top_rect.width - 4.0, top_rect.y + 0.8),
-            );
-            frame.stroke(
-                &highlight,
-                Stroke::default()
-                    .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.12))
-                    .with_width(1.0),
-            );
+                // Top specular micro-highlight
+                if top_rect.size.width > px(14.0) {
+                    window.paint_quad(quad(
+                        Bounds::new(
+                            point(top_rect.origin.x + px(4.0), top_rect.origin.y + px(0.5)),
+                            size(top_rect.size.width - px(8.0), px(1.0)),
+                        ),
+                        Corners::all(px(1.0)),
+                        hsla(0.0, 0.0, 1.0, 0.13),
+                        Edges::all(px(0.0)),
+                        hsla(0.0, 0.0, 0.0, 0.0),
+                        BorderStyle::Solid,
+                    ));
+                }
 
-            // Live travel fill in Performance mode (full travel = 3.50 mm)
-            if self.data.mode == BoardViewMode::Performance {
-                if let Some(&mm) = self.data.trip_mm.get(idx) {
-                    if mm > 0.04 {
-                        let frac = (mm / 3.5).clamp(0.0, 1.0);
-                        let fill_h = (top_rect.height * frac).max(4.0);
-                        let bar = Path::rounded_rectangle(
-                            Point::new(top_rect.x, top_rect.y + top_rect.height - fill_h),
-                            Size::new(top_rect.width, fill_h),
-                            5.0.into(),
-                        );
-                        frame.fill(&bar, Color::from_rgba(0.188, 0.820, 0.345, 0.45));
+                // Live analog travel fill & Rapid Trigger cyan indicator in Performance mode
+                if data.mode == BoardViewMode::Performance {
+                    if let Some(&mm) = data.trip_mm.get(idx) {
+                        if mm > 0.04 {
+                            let frac = (mm / 3.5).clamp(0.0, 1.0);
+                            let fill_h = (top_rect.size.height * frac).max(px(4.0));
+                            window.paint_quad(quad(
+                                Bounds::new(
+                                    point(
+                                        top_rect.origin.x,
+                                        top_rect.origin.y + top_rect.size.height - fill_h,
+                                    ),
+                                    size(top_rect.size.width, fill_h),
+                                ),
+                                Corners::all(px(5.0)),
+                                with_alpha(green_ok(), 0.45),
+                                Edges::all(px(0.0)),
+                                hsla(0.0, 0.0, 0.0, 0.0),
+                                BorderStyle::Solid,
+                            ));
+                        }
+                    }
+                    if !data.calibration_view
+                        && data.rapid_trigger.get(idx).is_some_and(|rt| rt.enabled)
+                    {
+                        window.paint_quad(quad(
+                            Bounds::new(
+                                point(
+                                    top_rect.origin.x + top_rect.size.width - px(7.5),
+                                    top_rect.origin.y + px(3.0),
+                                ),
+                                size(px(5.0), px(5.0)),
+                            ),
+                            Corners::all(px(2.5)),
+                            cyan_rt(),
+                            Edges::all(px(0.0)),
+                            hsla(0.0, 0.0, 0.0, 0.0),
+                            BorderStyle::Solid,
+                        ));
                     }
                 }
-                if !self.data.calibration_view
-                    && self.data.rapid_trigger.get(idx).is_some_and(|rt| rt.enabled)
-                {
-                    let dot = Path::circle(
-                        Point::new(top_rect.x + top_rect.width - 6.0, top_rect.y + 6.0),
-                        2.5,
+
+                // Key legend text
+                let top_label = decoded_km
+                    .get(r)
+                    .and_then(|row| row.get(c))
+                    .map(|&kc| keycodes::label(kc))
+                    .unwrap_or_else(|| format!("{r},{c}"));
+                let has_sub = data.mode == BoardViewMode::Performance || adv_badge.is_some();
+
+                let lbl_shared = SharedString::from(top_label);
+                let lbl_size = if lbl_shared.len() > 4 { px(9.5) } else { px(11.0) };
+                let run = TextRun {
+                    len: lbl_shared.len(),
+                    font: if is_selected { font_semi.clone() } else { font_med.clone() },
+                    color: if is_selected {
+                        hsla(0.0, 0.0, 1.0, 1.0)
+                    } else {
+                        text_primary()
+                    },
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let shaped = window
+                    .text_system()
+                    .shape_line(lbl_shared, lbl_size, &[run], None);
+                let ly = if has_sub {
+                    top_rect.origin.y + top_rect.size.height * 0.14
+                } else {
+                    top_rect.origin.y + (top_rect.size.height - px(13.0)) * 0.5
+                };
+                let _ = shaped.paint(
+                    point(
+                        top_rect.origin.x + (top_rect.size.width - shaped.width) * 0.5,
+                        ly,
+                    ),
+                    px(13.0),
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+
+                // Secondary legend (badge / ADC / actuation or live mm)
+                let sub_info: Option<(String, Hsla, bool)> =
+                    if let Some((badge_txt, badge_col)) = adv_badge {
+                        Some((badge_txt.to_string(), badge_col, true))
+                    } else if data.mode == BoardViewMode::Performance {
+                        if data.calibration_view {
+                            data.adc_raw
+                                .get(idx)
+                                .map(|&adc| (format!("{adc}"), text_secondary(), false))
+                        } else if let Some(&apc) = data.actuation.get(idx) {
+                            let trip = data.trip_mm.get(idx).copied().unwrap_or(0.0);
+                            if trip > 0.04 {
+                                Some((format!("{trip:.2}"), green_ok(), true))
+                            } else {
+                                let col = if apc > 1.60 && apc <= 2.30 {
+                                    text_secondary()
+                                } else {
+                                    actuation_heatmap_color(apc)
+                                };
+                                Some((format!("{apc:.2}"), col, false))
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+
+                if let Some((sub_txt, sub_col, bold)) = sub_info {
+                    let sub_shared = SharedString::from(sub_txt);
+                    let run = TextRun {
+                        len: sub_shared.len(),
+                        font: if bold { font_semi.clone() } else { font_reg.clone() },
+                        color: sub_col,
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    let shaped = window
+                        .text_system()
+                        .shape_line(sub_shared, px(8.8), &[run], None);
+                    let _ = shaped.paint(
+                        point(
+                            top_rect.origin.x + (top_rect.size.width - shaped.width) * 0.5,
+                            top_rect.origin.y + top_rect.size.height * 0.58,
+                        ),
+                        px(11.0),
+                        TextAlign::Left,
+                        None,
+                        window,
+                        cx,
                     );
-                    frame.fill(&dot, Color::from_rgb(0.392, 0.824, 1.0));
                 }
             }
 
-            // Outer selection / hover stroke
-            let border_color = if is_selected {
-                self.data.accent
-            } else if let Some((_, col)) = adv_badge {
-                col
-            } else if is_hovered {
-                BORDER_STRONG
-            } else {
-                BORDER_SUBTLE
-            };
-            frame.stroke(
-                &cap_path,
-                Stroke::default()
-                    .with_color(border_color)
-                    .with_width(if is_selected || adv_badge.is_some() { 2.0 } else { 1.0 }),
-            );
-
-            // Key legend
-            let top_label = decoded_km
-                .get(r)
-                .and_then(|row| row.get(c))
-                .map(|&kc| keycodes::label(kc))
-                .unwrap_or_else(|| format!("{r},{c}"));
-
-            let has_sub_line = self.data.mode == BoardViewMode::Performance || adv_badge.is_some();
-            let label_y = if has_sub_line {
-                top_rect.y + top_rect.height * 0.35
-            } else {
-                top_rect.y + top_rect.height * 0.50
-            };
-
-            frame.fill_text(Text {
-                content: top_label,
-                position: Point::new(top_rect.x + top_rect.width * 0.5, label_y),
-                color: if is_selected { Color::WHITE } else { TEXT_PRIMARY },
-                size: 11.0.into(),
-                font: if is_selected { FONT_SEMIBOLD } else { FONT_MEDIUM },
-                horizontal_alignment: iced::alignment::Horizontal::Center,
-                vertical_alignment: iced::alignment::Vertical::Center,
-                ..Text::default()
+            // Mouse hover & click hit-testing
+            let rects_hover = rects.clone();
+            let hm = Rc::clone(&hover_move);
+            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, _cx| {
+                if phase == DispatchPhase::Bubble {
+                    let next = if bounds.contains(&ev.position) {
+                        rects_hover
+                            .iter()
+                            .find(|(_, r)| r.contains(&ev.position))
+                            .map(|(i, _)| *i)
+                    } else {
+                        None
+                    };
+                    if hm.get() != next {
+                        hm.set(next);
+                        window.refresh();
+                    }
+                }
             });
 
-            if let Some((badge_txt, badge_col)) = adv_badge {
-                frame.fill_text(Text {
-                    content: badge_txt.to_string(),
-                    position: Point::new(
-                        top_rect.x + top_rect.width * 0.5,
-                        top_rect.y + top_rect.height * 0.74,
-                    ),
-                    color: badge_col,
-                    size: 8.5.into(),
-                    font: FONT_SEMIBOLD,
-                    horizontal_alignment: iced::alignment::Horizontal::Center,
-                    vertical_alignment: iced::alignment::Vertical::Center,
-                    ..Text::default()
-                });
-            } else if self.data.mode == BoardViewMode::Performance {
-                if self.data.calibration_view {
-                    if let Some(&adc) = self.data.adc_raw.get(idx) {
-                        frame.fill_text(Text {
-                            content: format!("{adc}"),
-                            position: Point::new(
-                                top_rect.x + top_rect.width * 0.5,
-                                top_rect.y + top_rect.height * 0.74,
-                            ),
-                            color: TEXT_SECONDARY,
-                            size: 8.5.into(),
-                            font: FONT_INTER,
-                            horizontal_alignment: iced::alignment::Horizontal::Center,
-                            vertical_alignment: iced::alignment::Vertical::Center,
-                            ..Text::default()
-                        });
+            let on_click = on_event.clone();
+            window.on_mouse_event(move |ev: &MouseDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble
+                    && ev.button == MouseButton::Left
+                    && bounds.contains(&ev.position)
+                {
+                    if let Some((idx, _)) = rects.iter().find(|(_, r)| r.contains(&ev.position)) {
+                        let toggle =
+                            ev.modifiers.control || ev.modifiers.platform || ev.modifiers.shift;
+                        on_click(KeyboardEvent { index: *idx, toggle }, window, cx);
                     }
-                } else if let Some(&apc) = self.data.actuation.get(idx) {
-                    let trip = self.data.trip_mm.get(idx).copied().unwrap_or(0.0);
-                    let sub = if trip > 0.04 {
-                        format!("{trip:.2}")
-                    } else {
-                        format!("{apc:.2}")
-                    };
-                    let sub_color = if trip > 0.04 {
-                        GREEN_OK
-                    } else {
-                        actuation_heatmap_color(apc)
-                    };
-                    frame.fill_text(Text {
-                        content: sub,
-                        position: Point::new(
-                            top_rect.x + top_rect.width * 0.5,
-                            top_rect.y + top_rect.height * 0.74,
-                        ),
-                        color: if sub_color == Color::from_rgb(0.55, 0.58, 0.66) {
-                            TEXT_SECONDARY
-                        } else {
-                            sub_color
-                        },
-                        size: 9.0.into(),
-                        font: FONT_INTER,
-                        horizontal_alignment: iced::alignment::Horizontal::Center,
-                        vertical_alignment: iced::alignment::Vertical::Center,
-                        ..Text::default()
-                    });
                 }
-            }
-        }
+            });
+        },
+    )
+    .w_full()
+    .h(px(height));
 
-        vec![frame.into_geometry()]
-    }
-
-    fn mouse_interaction(
-        &self,
-        state: &Self::State,
-        _bounds: Rectangle,
-        _cursor: mouse::Cursor,
-    ) -> mouse::Interaction {
-        if state.hovered.is_some() {
-            mouse::Interaction::Pointer
-        } else {
-            mouse::Interaction::default()
-        }
-    }
+    div().w_full().cursor_pointer().child(board)
 }

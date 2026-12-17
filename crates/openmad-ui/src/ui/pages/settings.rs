@@ -1,14 +1,16 @@
-//! Settings page with grouped sections (General, Updates, Live LED Gain Calibration).
+//! Settings page: General preferences, GitHub Auto-Updater, and Live RGB LED Gain Calibration.
 
-use crate::app::{Message, OpenMadApp};
+use crate::app::{ActivePopover, OpenMadApp};
 use crate::theme::{
-    contrast_on, pick_list_style, primary_button_style, secondary_button_style, swatch_button_style,
-    type_scale, FONT_MEDIUM, GREEN_OK, SP_MD, SP_SM, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    border_strong, green_ok, rgb8, text_muted, text_primary, text_secondary, type_scale,
 };
-use crate::ui::components::{badge, card, slider_row, toggle_row};
-use crate::ui::icons::{icon, Icon};
-use iced::widget::{button, column, container, pick_list, row, text, Row, Space};
-use iced::{Alignment, Color, Element, Length};
+use crate::ui::components::{
+    badge, card, dropdown_trigger, primary_button, secondary_button, toggle_row,
+};
+use crate::ui::icons::Icon;
+use crate::widgets::slider::slider_row;
+use gpui::{Context, Div, FontWeight, Hsla, SharedString, div, hsla, prelude::*, px};
+use openmad_core::paths::settings_path;
 use openmad_core::updater::APP_VERSION;
 
 const CALIBRATION_TEST_COLORS: &[[u8; 3]] = &[
@@ -22,42 +24,65 @@ const CALIBRATION_TEST_COLORS: &[[u8; 3]] = &[
 ];
 
 impl OpenMadApp {
-    pub fn view_settings_page(&self, accent: Color) -> Element<'_, Message> {
+    pub fn view_settings_page(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
         let l = self.lang;
-
-        let langs = vec!["Português (BR)".to_string(), "English".to_string()];
         let cur_lang = if l.is_pt() {
-            "Português (BR)".to_string()
+            "Português (BR)"
         } else {
-            "English".to_string()
+            "English"
         };
 
+        let app_login = cx.entity().clone();
+        let app_tray = cx.entity().clone();
         let general_card = card(
             l.t("Geral", "General"),
             None,
             None,
-            column![
-                row![
-                    column![
-                        text(l.t("Idioma da Interface", "Interface Language"))
-                            .size(type_scale::BODY)
-                            .font(FONT_MEDIUM)
-                            .color(TEXT_PRIMARY),
-                        text(l.t(
-                            "Altera imediatamente todos os textos do aplicativo e da bandeja.",
-                            "Immediately switches all UI and system tray labels.",
-                        ))
-                        .size(type_scale::CAPTION)
-                        .color(TEXT_MUTED),
-                    ]
-                    .spacing(2),
-                    Space::with_width(Length::Fill),
-                    pick_list(langs, Some(cur_lang), Message::SelectLanguage)
-                        .style(pick_list_style)
-                        .padding([6, 10]),
-                ]
-                .align_y(Alignment::Center),
-                toggle_row(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(14.0))
+                .w_full()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.0))
+                        .w_full()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .text_size(px(type_scale::BODY))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(text_primary())
+                                        .child(l.t("Idioma da Interface", "Interface Language")),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(type_scale::CAPTION))
+                                        .text_color(text_muted())
+                                        .child(l.t(
+                                            "Altera imediatamente todos os textos do aplicativo e da bandeja.",
+                                            "Immediately switches all UI and system tray labels.",
+                                        )),
+                                ),
+                        )
+                        .child(
+                            dropdown_trigger("settings-lang-pick", cur_lang, 160.0).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.active_popover = Some(ActivePopover::Language);
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
+                )
+                .child(toggle_row(
+                    "pref-autostart",
                     l.t("Iniciar junto com o sistema", "Start at login"),
                     Some(
                         l.t(
@@ -68,10 +93,16 @@ impl OpenMadApp {
                     ),
                     self.settings.start_at_login,
                     accent,
-                    Message::StartAtLoginToggled,
-                ),
-                toggle_row(
-                    l.t("Minimizar para a bandeja ao fechar (X)", "Close window to system tray"),
+                    move |v, _, cx| {
+                        app_login.update(cx, |this, cx| this.set_start_at_login(v, cx));
+                    },
+                ))
+                .child(toggle_row(
+                    "pref-close-tray",
+                    l.t(
+                        "Minimizar para a bandeja ao fechar (X)",
+                        "Close window to system tray",
+                    ),
                     Some(
                         l.t(
                             "Quando ativado, fechar a janela mantém o driver e a troca automática ativos em segundo plano.",
@@ -81,11 +112,15 @@ impl OpenMadApp {
                     ),
                     self.settings.close_to_tray,
                     accent,
-                    Message::CloseToTrayToggled,
-                ),
-            ]
-            .spacing(SP_MD)
-            .into(),
+                    move |v, _, cx| {
+                        app_tray.update(cx, |this, cx| {
+                            this.settings.close_to_tray = v;
+                            let _ = this.settings.save(&settings_path());
+                            cx.notify();
+                        });
+                    },
+                ))
+                .into_any_element(),
         );
 
         let upd_text = match &self.update_info {
@@ -102,95 +137,129 @@ impl OpenMadApp {
         };
         let has_upd = matches!(&self.update_info, Some(Ok(u)) if u.available);
 
-        let mut upd_actions = row![
-            button(
-                row![
-                    icon(Icon::Refresh, 13, TEXT_PRIMARY),
-                    text(l.t("Verificar Agora", "Check Now")).size(type_scale::CAPTION + 1),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
+        let mut upd_actions = div().flex().items_center().gap(px(8.0)).child(
+            secondary_button(
+                "check-updates",
+                l.t("Verificar Agora", "Check Now"),
+                Some(Icon::Refresh),
             )
-            .padding([6, 12])
-            .style(secondary_button_style)
-            .on_press(Message::CheckUpdates),
-        ]
-        .spacing(8);
+            .on_click(cx.listener(|this, _, _, cx| this.check_updates(cx))),
+        );
 
         if has_upd {
-            let btn = button(
-                row![
-                    icon(Icon::Download, 13, contrast_on(accent)),
-                    text(if self.update_installing {
-                        l.t("Baixando…", "Downloading…")
-                    } else {
-                        l.t("Instalar Atualização", "Install Update")
-                    })
-                    .size(type_scale::CAPTION + 1)
-                    .font(FONT_MEDIUM),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-            )
-            .padding([6, 12])
-            .style(primary_button_style(accent));
-            upd_actions = upd_actions.push(if self.update_installing {
-                btn
-            } else {
-                btn.on_press(Message::InstallUpdate)
-            });
+            let mut btn = primary_button(
+                "install-update",
+                if self.update_installing {
+                    l.t("Baixando…", "Downloading…")
+                } else {
+                    l.t("Instalar Atualização", "Install Update")
+                },
+                Some(Icon::Download),
+                accent,
+            );
+            if !self.update_installing {
+                btn = btn.on_click(cx.listener(|this, _, _, cx| this.install_update(cx)));
+            }
+            upd_actions = upd_actions.child(btn);
         }
 
+        let app_chk = cx.entity().clone();
         let updates_card = card(
             l.t("Atualizações", "Updates"),
             None,
-            Some(badge(format!("v{APP_VERSION}"), if has_upd { accent } else { GREEN_OK })),
-            column![
-                toggle_row(
-                    l.t("Verificar atualizações ao iniciar", "Check for updates on startup"),
+            Some(
+                badge(
+                    format!("v{APP_VERSION}"),
+                    if has_upd { accent } else { green_ok() },
+                )
+                .into_any_element(),
+            ),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(14.0))
+                .w_full()
+                .child(toggle_row(
+                    "pref-check-upd",
+                    l.t(
+                        "Verificar atualizações ao iniciar",
+                        "Check for updates on startup",
+                    ),
                     None,
                     self.settings.check_updates,
                     accent,
-                    Message::CheckUpdatesPrefToggled,
-                ),
-                row![
-                    text(upd_text)
-                        .size(type_scale::BODY)
-                        .color(TEXT_SECONDARY),
-                    Space::with_width(Length::Fill),
-                    upd_actions,
-                ]
-                .align_y(Alignment::Center),
-            ]
-            .spacing(SP_MD)
-            .into(),
+                    move |v, _, cx| {
+                        app_chk.update(cx, |this, cx| {
+                            this.settings.check_updates = v;
+                            let _ = this.settings.save(&settings_path());
+                            cx.notify();
+                        });
+                    },
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.0))
+                        .w_full()
+                        .child(
+                            div()
+                                .text_size(px(type_scale::BODY))
+                                .text_color(text_secondary())
+                                .child(upd_text),
+                        )
+                        .child(upd_actions),
+                )
+                .into_any_element(),
         );
 
-        let mut test_swatches = Row::new().spacing(8).align_y(Alignment::Center);
-        test_swatches = test_swatches.push(
-            text(l.t("Cor de teste no teclado:", "Test color on keyboard:"))
-                .size(type_scale::CAPTION + 1)
-                .color(TEXT_SECONDARY),
+        let mut test_swatches = div().flex().items_center().gap(px(8.0)).flex_wrap().child(
+            div()
+                .text_size(px(type_scale::CAPTION + 0.5))
+                .text_color(text_secondary())
+                .child(l.t("Cor de teste no teclado:", "Test color on keyboard:")),
         );
-        for &[r, g, b] in CALIBRATION_TEST_COLORS {
-            test_swatches = test_swatches.push(
-                button(Space::with_width(Length::Fixed(20.0)).height(Length::Fixed(20.0)))
-                    .padding(0)
-                    .style(swatch_button_style(Color::from_rgb8(r, g, b), false))
-                    .on_press(Message::PreviewLedColor([r, g, b])),
+
+        for (idx, &[r, g, b]) in CALIBRATION_TEST_COLORS.iter().enumerate() {
+            test_swatches = test_swatches.child(
+                div()
+                    .id(SharedString::from(format!("cal-swatch-{idx}")))
+                    .w(px(22.0))
+                    .h(px(22.0))
+                    .rounded(px(999.0))
+                    .bg(rgb8(r, g, b))
+                    .border_1()
+                    .border_color(border_strong())
+                    .cursor_pointer()
+                    .hover(|h| h.border_color(hsla(0.0, 0.0, 1.0, 1.0)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.preview_led_color([r, g, b], cx);
+                    })),
             );
         }
+
         if self.led_preview_restore.is_some() {
-            test_swatches = test_swatches.push(
-                button(text(l.t("Restaurar Iluminação", "Restore Lighting")).size(type_scale::CAPTION))
-                    .padding([5, 10])
-                    .style(secondary_button_style)
-                    .on_press(Message::RestoreLedPreview),
+            test_swatches = test_swatches.child(
+                secondary_button(
+                    "restore-led-preview",
+                    l.t("Restaurar Iluminação", "Restore Lighting"),
+                    None,
+                )
+                .h(px(26.0))
+                .on_click(cx.listener(|this, _, _, cx| this.restore_led_preview(cx))),
             );
         }
+
+        let app_gr = cx.entity().clone();
+        let app_gg = cx.entity().clone();
+        let app_gb = cx.entity().clone();
 
         let gain_card = card(
-            l.t("Calibração de Cor dos LEDs (Ganho RGB)", "LED Channel Color Calibration (Gain)"),
+            l.t(
+                "Calibração de Cor dos LEDs (Ganho RGB)",
+                "LED Channel Color Calibration (Gain)",
+            ),
             Some(
                 l.t(
                     "Equilibra o balanço de branco dos LEDs em tempo real. Use uma cor de teste abaixo (ex.: Branco ou Amarelo) enquanto ajusta os canais.",
@@ -199,64 +268,105 @@ impl OpenMadApp {
                 .to_string(),
             ),
             None,
-            column![
-                test_swatches,
-                slider_row(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .w_full()
+                .child(test_swatches)
+                .child(slider_row(
+                    "gain-r",
                     l.t("Ganho Vermelho", "Red Gain"),
-                    0.1..=1.0,
+                    0.1,
+                    1.0,
                     self.settings.led_gain[0],
                     0.01,
                     format!("{:.2}", self.settings.led_gain[0]),
-                    Color::from_rgb8(255, 69, 58),
-                    Message::GainRChanged,
-                ),
-                slider_row(
+                    rgb8(255, 69, 58),
+                    self.active_slider.clone(),
+                    move |v, _, cx| {
+                        app_gr.update(cx, |this, cx| this.set_gain_channel(0, v, cx));
+                    },
+                ))
+                .child(slider_row(
+                    "gain-g",
                     l.t("Ganho Verde", "Green Gain"),
-                    0.1..=1.0,
+                    0.1,
+                    1.0,
                     self.settings.led_gain[1],
                     0.01,
                     format!("{:.2}", self.settings.led_gain[1]),
-                    Color::from_rgb8(48, 209, 88),
-                    Message::GainGChanged,
-                ),
-                slider_row(
+                    rgb8(48, 209, 88),
+                    self.active_slider.clone(),
+                    move |v, _, cx| {
+                        app_gg.update(cx, |this, cx| this.set_gain_channel(1, v, cx));
+                    },
+                ))
+                .child(slider_row(
+                    "gain-b",
                     l.t("Ganho Azul", "Blue Gain"),
-                    0.1..=1.0,
+                    0.1,
+                    1.0,
                     self.settings.led_gain[2],
                     0.01,
                     format!("{:.2}", self.settings.led_gain[2]),
-                    Color::from_rgb8(10, 132, 255),
-                    Message::GainBChanged,
-                ),
-                row![
-                    button(
-                        text(l.t("Brilho Máximo Original (1.0, 1.0, 1.0)", "Original Max Brightness (1.0, 1.0, 1.0)"))
-                            .size(type_scale::CAPTION + 1),
-                    )
-                    .padding([7, 13])
-                    .style(primary_button_style(accent))
-                    .on_press(Message::SetGainPreset([1.0, 1.0, 1.0])),
-                    button(
-                        text(l.t("Balanço Suave (1.0, 0.65, 0.75)", "Soft White Balance (1.0, 0.65, 0.75)"))
-                            .size(type_scale::CAPTION + 1),
-                    )
-                    .padding([7, 13])
-                    .style(secondary_button_style)
-                    .on_press(Message::SetGainPreset([1.0, 0.65, 0.75])),
-                ]
-                .spacing(SP_SM),
-            ]
-            .spacing(SP_SM)
-            .into(),
+                    rgb8(10, 132, 255),
+                    self.active_slider.clone(),
+                    move |v, _, cx| {
+                        app_gb.update(cx, |this, cx| this.set_gain_channel(2, v, cx));
+                    },
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .pt(px(2.0))
+                        .child(
+                            primary_button(
+                                "gain-orig",
+                                l.t(
+                                    "Brilho Máximo Original (1.0, 1.0, 1.0)",
+                                    "Original Max Brightness (1.0, 1.0, 1.0)",
+                                ),
+                                None,
+                                accent,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.set_gain_preset([1.0, 1.0, 1.0], cx);
+                            })),
+                        )
+                        .child(
+                            secondary_button(
+                                "gain-soft",
+                                l.t(
+                                    "Balanço Suave (1.0, 0.65, 0.75)",
+                                    "Soft White Balance (1.0, 0.65, 0.75)",
+                                ),
+                                None,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.set_gain_preset([1.0, 0.65, 0.75], cx);
+                            })),
+                        ),
+                )
+                .into_any_element(),
         );
 
-        container(
-            column![general_card, updates_card, gain_card]
-                .spacing(SP_MD)
-                .max_width(780.0),
-        )
-        .width(Length::Fill)
-        .center_x(Length::Fill)
-        .into()
+        div()
+            .flex()
+            .justify_center()
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.0))
+                    .w_full()
+                    .max_w(px(820.0))
+                    .child(general_card)
+                    .child(updates_card)
+                    .child(gain_card),
+            )
     }
 }

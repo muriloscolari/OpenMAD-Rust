@@ -1,23 +1,26 @@
-//! Onboard macros page (16 shared slots, live recorder, visual key picker, and buffer meter).
+//! Onboard macros page: 16 shared slots, live keyboard recorder, visual keycode picker, and byte buffer meter.
 
-use crate::app::{Message, OpenMadApp};
-use crate::theme::{
-    contrast_on, danger_button_style, elevated_card_style, input_style, pick_list_style,
-    primary_button_style, secondary_button_style, tab_button_style, type_scale, AMBER_WARN,
-    FONT_MEDIUM, GREEN_OK, RED_DANGER, SP_MD, SP_SM, TEXT_MUTED, TEXT_PRIMARY,
+use crate::app::{ActivePopover, OpenMadApp};
+use crate::theme::{amber_warn, green_ok, red_danger, text_muted, text_primary, type_scale};
+use crate::ui::components::{
+    badge, card, compact_chip_button, danger_button, dropdown_trigger, elevated_box, empty_state,
+    icon_button, keycode_picker, primary_button, secondary_button,
 };
-use crate::ui::components::{badge, card, empty_state, keycode_picker};
-use crate::ui::icons::{icon, Icon};
-use iced::widget::{button, column, container, pick_list, row, text, text_input, Column, Row, Space};
-use iced::{Alignment, Color, Element, Length};
+use crate::ui::icons::Icon;
+use gpui::{Context, Div, FontWeight, Hsla, Window, div, prelude::*, px};
 use openmad_core::features::{encoded_macro_len, MacroStep};
 use openmad_core::keycodes;
+use openmad_core::sampler::DeviceCommand;
 
 impl OpenMadApp {
-    pub fn view_macros_page(&self, accent: Color) -> Element<'_, Message> {
+    pub fn view_macros_page(
+        &self,
+        accent: Hsla,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let l = self.lang;
 
-        let mut slots = Row::new().spacing(4);
         let mut total_used = 0usize;
         let mut buf_cap = 0usize;
         if let Some(ref cfg) = self.snap.config {
@@ -34,7 +37,8 @@ impl OpenMadApp {
             total_used = encoded_macro_len(&self.macro_steps) + 1;
         }
 
-        for i in 0..16 {
+        let mut slots = div().flex().items_center().gap(px(5.0)).flex_wrap();
+        for i in 0..16usize {
             let has_steps = if i == self.macro_slot {
                 !self.macro_steps.is_empty()
             } else {
@@ -44,77 +48,52 @@ impl OpenMadApp {
                     .and_then(|c| c.macros.get(i))
                     .is_some_and(|m| !m.is_empty())
             };
-            let lbl = if has_steps {
-                format!("M{i}•")
-            } else {
-                format!("M{i}")
-            };
-            slots = slots.push(
-                button(
-                    text(lbl)
-                        .size(type_scale::CAPTION)
-                        .font(if has_steps { crate::theme::FONT_SEMIBOLD } else { FONT_MEDIUM }),
-                )
-                .padding([6, 9])
-                .style(tab_button_style(self.macro_slot == i, accent))
-                .on_press(Message::SelectMacroSlot(i)),
+            let lbl = if has_steps { format!("M{i}•") } else { format!("M{i}") };
+            slots = slots.child(
+                compact_chip_button(format!("macro-slot-{i}"), lbl, self.macro_slot == i, accent)
+                    .on_click(cx.listener(move |this, _, _, cx| this.select_macro_slot(i, cx))),
             );
         }
 
-        let kinds = vec![
-            "tap".to_string(),
-            "down".to_string(),
-            "up".to_string(),
-            "delay".to_string(),
-            "text".to_string(),
-        ];
-
-        let mut add_row = row![
-            pick_list(kinds, Some(self.macro_step_kind.clone()), Message::MacroStepKindChanged)
-                .style(pick_list_style)
-                .padding([6, 10]),
-            text_input(
-                l.t("Keycode (0x04) / ms / texto", "Keycode (0x04) / ms / text"),
-                &self.macro_step_val,
+        let mut add_row = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .w_full()
+            .child(
+                dropdown_trigger("macro-kind-btn", self.macro_step_kind.clone(), 92.0).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.active_popover = Some(ActivePopover::MacroKind);
+                        cx.notify();
+                    }),
+                ),
             )
-            .on_input(Message::MacroStepValChanged)
-            .on_submit(Message::AddMacroStep)
-            .style(input_style(accent)),
-        ]
-        .spacing(SP_SM)
-        .align_y(Alignment::Center);
+            .child(div().flex_1().child(self.input_macro_val.clone()));
 
         if matches!(self.macro_step_kind.as_str(), "tap" | "down" | "up") {
-            add_row = add_row.push(
-                button(
-                    row![
-                        icon(Icon::Keyboard, 13, TEXT_PRIMARY),
-                        text(l.t("Escolher Tecla", "Pick Key")).size(type_scale::CAPTION + 1),
-                    ]
-                    .spacing(6)
-                    .align_y(Alignment::Center),
+            add_row = add_row.child(
+                secondary_button(
+                    "macro-pick-key",
+                    l.t("Escolher Tecla", "Pick Key"),
+                    Some(Icon::Keyboard),
                 )
-                .padding([7, 11])
-                .style(secondary_button_style)
-                .on_press(Message::ToggleMacroPicker),
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.macro_picker_open = !this.macro_picker_open;
+                    cx.notify();
+                })),
             );
         }
 
-        add_row = add_row.push(
-            button(
-                row![
-                    icon(Icon::Plus, 13, TEXT_PRIMARY),
-                    text(l.t("Adicionar Passo", "Add Step")).size(type_scale::CAPTION + 1),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
+        add_row = add_row.child(
+            secondary_button(
+                "macro-add-step",
+                l.t("Adicionar Passo", "Add Step"),
+                Some(Icon::Plus),
             )
-            .padding([7, 13])
-            .style(secondary_button_style)
-            .on_press(Message::AddMacroStep),
+            .on_click(cx.listener(|this, _, _, cx| this.add_macro_step(cx))),
         );
 
-        let steps_view: Element<'_, Message> = if self.macro_steps.is_empty() {
+        let steps_view = if self.macro_steps.is_empty() {
             empty_state(
                 Icon::CircleDot,
                 l.t("Macro vazia", "Empty macro slot"),
@@ -123,12 +102,11 @@ impl OpenMadApp {
                     "Click Live Record and type normally, or add manual steps above.",
                 ),
                 None,
-                None,
                 accent,
             )
         } else {
             let len = self.macro_steps.len();
-            let mut steps_col = Column::new().spacing(6);
+            let mut col = div().flex().flex_col().gap(px(6.0)).w_full();
             for (idx, step) in self.macro_steps.iter().enumerate() {
                 let desc = match step {
                     MacroStep::Tap { keycode } => format!("Tap   · {}", keycodes::label(*keycode)),
@@ -137,158 +115,192 @@ impl OpenMadApp {
                     MacroStep::Delay { delay_ms } => format!("Delay · {delay_ms} ms"),
                     MacroStep::Text { text } => format!("Text  · \"{text}\""),
                 };
-                let mut row_items = row![
-                    text(format!("{idx:02}."))
-                        .size(type_scale::CAPTION + 1)
-                        .font(FONT_MEDIUM)
-                        .color(TEXT_MUTED),
-                    text(desc)
-                        .size(type_scale::BODY)
-                        .font(FONT_MEDIUM)
-                        .color(TEXT_PRIMARY),
-                    Space::with_width(Length::Fill),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center);
 
+                let mut controls = div().flex().items_center().gap(px(4.0));
                 if idx > 0 {
-                    row_items = row_items.push(
-                        button(icon(Icon::ChevronUp, 13, TEXT_PRIMARY))
-                            .padding([4, 7])
-                            .style(secondary_button_style)
-                            .on_press(Message::MoveMacroStepUp(idx)),
+                    controls = controls.child(
+                        icon_button(
+                            format!("mstep-up-{idx}"),
+                            Icon::ChevronUp,
+                            13.0,
+                            text_primary(),
+                            false,
+                        )
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if idx > 0 && idx < this.macro_steps.len() {
+                                this.macro_steps.swap(idx - 1, idx);
+                                cx.notify();
+                            }
+                        })),
                     );
                 }
                 if idx + 1 < len {
-                    row_items = row_items.push(
-                        button(icon(Icon::ChevronDown, 13, TEXT_PRIMARY))
-                            .padding([4, 7])
-                            .style(secondary_button_style)
-                            .on_press(Message::MoveMacroStepDown(idx)),
+                    controls = controls.child(
+                        icon_button(
+                            format!("mstep-dn-{idx}"),
+                            Icon::ChevronDown,
+                            13.0,
+                            text_primary(),
+                            false,
+                        )
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if idx + 1 < this.macro_steps.len() {
+                                this.macro_steps.swap(idx, idx + 1);
+                                cx.notify();
+                            }
+                        })),
                     );
                 }
-                row_items = row_items.push(
-                    button(icon(Icon::Trash, 13, RED_DANGER))
-                        .padding([4, 8])
-                        .style(danger_button_style)
-                        .on_press(Message::RemoveMacroStep(idx)),
+                controls = controls.child(
+                    icon_button(
+                        format!("mstep-del-{idx}"),
+                        Icon::Trash,
+                        13.0,
+                        red_danger(),
+                        false,
+                    )
+                    .w(px(26.0))
+                    .h(px(26.0))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if idx < this.macro_steps.len() {
+                            this.macro_steps.remove(idx);
+                            cx.notify();
+                        }
+                    })),
                 );
 
-                steps_col = steps_col.push(
-                    container(row_items.padding([8, 12]))
-                        .style(elevated_card_style),
+                col = col.child(
+                    elevated_box()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(10.0))
+                        .w_full()
+                        .px(px(12.0))
+                        .py(px(8.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(
+                                    div()
+                                        .text_size(px(type_scale::CAPTION))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(text_muted())
+                                        .child(format!("{idx:02}.")),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(type_scale::BODY))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(text_primary())
+                                        .child(desc),
+                                ),
+                        )
+                        .child(controls),
                 );
             }
-            steps_col.into()
+            col
         };
 
         let mem_badge = if buf_cap > 0 {
             let over = total_used > buf_cap;
             badge(
-                format!(
-                    "{}: {total_used}/{buf_cap} B",
-                    l.t("Memória", "Memory")
-                ),
+                format!("{}: {total_used}/{buf_cap} B", l.t("Memória", "Memory")),
                 if over {
-                    RED_DANGER
+                    red_danger()
                 } else if total_used * 100 / buf_cap.max(1) > 80 {
-                    AMBER_WARN
+                    amber_warn()
                 } else {
-                    GREEN_OK
+                    green_ok()
                 },
             )
         } else {
             badge(format!("{}: {total_used} B", l.t("Uso", "Used")), accent)
         };
 
-        let header_actions = row![
-            mem_badge,
-            button(
-                row![
-                    icon(
-                        Icon::CircleDot,
-                        13,
-                        if self.macro_recording {
-                            RED_DANGER
-                        } else {
-                            TEXT_PRIMARY
-                        },
-                    ),
-                    text(if self.macro_recording {
-                        l.t("Parar Gravação", "Stop Recording")
-                    } else {
-                        l.t("Gravar ao Vivo", "Live Record")
-                    })
-                    .size(type_scale::CAPTION + 1)
-                    .font(FONT_MEDIUM),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
+        let rec_btn = if self.macro_recording {
+            danger_button(
+                "macro-rec",
+                l.t("Parar Gravação", "Stop Recording"),
+                Some(Icon::CircleDot),
             )
-            .padding([6, 12])
-            .style(if self.macro_recording {
-                danger_button_style
-            } else {
-                secondary_button_style
-            })
-            .on_press(Message::ToggleMacroRecording),
-            button(
-                row![
-                    icon(Icon::Save, 13, contrast_on(accent)),
-                    text(l.t("Salvar Slot", "Save Slot"))
-                        .size(type_scale::CAPTION + 1)
-                        .font(FONT_MEDIUM),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
+        } else {
+            secondary_button(
+                "macro-rec",
+                l.t("Gravar ao Vivo", "Live Record"),
+                Some(Icon::CircleDot),
             )
-            .padding([6, 13])
-            .style(primary_button_style(accent))
-            .on_press(Message::SaveMacroSlot),
-            button(
-                row![
-                    icon(Icon::Trash, 13, RED_DANGER),
-                    text(l.t("Limpar", "Clear")).size(type_scale::CAPTION + 1),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-            )
-            .padding([6, 12])
-            .style(danger_button_style)
-            .on_press(Message::ClearMacroSlot),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
+        }
+        .on_click(cx.listener(|this, _, window, cx| this.toggle_macro_recording(window, cx)));
 
-        let mut body = column![slots, add_row].spacing(SP_MD);
+        let header_actions = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(mem_badge)
+            .child(rec_btn)
+            .child(
+                primary_button("macro-save", l.t("Salvar Slot", "Save Slot"), Some(Icon::Save), accent)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.macro_recording = false;
+                        this.sampler.send(DeviceCommand::SetMacroSlot {
+                            index: this.macro_slot,
+                            steps: this.macro_steps.clone(),
+                        });
+                        cx.notify();
+                    })),
+            )
+            .child(
+                danger_button("macro-clear", l.t("Limpar", "Clear"), Some(Icon::Trash)).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.macro_recording = false;
+                        this.macro_steps.clear();
+                        this.sampler.send(DeviceCommand::SetMacroSlot {
+                            index: this.macro_slot,
+                            steps: Vec::new(),
+                        });
+                        cx.notify();
+                    }),
+                ),
+            );
+
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .w_full()
+            .child(slots)
+            .child(add_row);
+
         if self.macro_recording {
-            body = body.push(badge(
+            body = body.child(div().flex().child(badge(
                 l.t(
                     "Gravando teclas e atrasos ao vivo… digite no teclado e clique em Parar Gravação.",
                     "Recording keystrokes & delays live… type on your keyboard, then click Stop Recording.",
                 ),
-                RED_DANGER,
-            ));
+                red_danger(),
+            )));
         }
+
         if self.macro_picker_open && matches!(self.macro_step_kind.as_str(), "tap" | "down" | "up")
         {
-            body = body.push(
-                container(
-                    column![keycode_picker(
-                        l,
-                        self.pick_tab,
-                        &self.keycode_search,
-                        accent,
-                        Message::SelectKeyPickerTab,
-                        Message::KeycodeSearchChanged,
-                        Message::KeycodePicked,
-                    )]
-                    .padding(10),
-                )
-                .style(elevated_card_style),
-            );
+            body = body.child(elevated_box().p(px(12.0)).child(keycode_picker(
+                l,
+                self.pick_tab,
+                &self.input_keycode_search,
+                &self.keycode_search,
+                accent,
+                cx,
+            )));
         }
-        body = body.push(steps_view);
+
+        body = body.child(steps_view);
 
         card(
             l.t("Macros Onboard (16 Slots)", "Onboard Macros (16 Slots)"),
@@ -299,8 +311,8 @@ impl OpenMadApp {
                 )
                 .to_string(),
             ),
-            Some(header_actions.into()),
-            body.into(),
+            Some(header_actions.into_any_element()),
+            body.into_any_element(),
         )
     }
 }

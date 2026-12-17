@@ -1,24 +1,27 @@
-//! Keymap remapping page with layer selector, profile keymap sync, search bar, and categorized keycode grid.
+//! Keymap remapping page: layer selector, profile keymap sync status, custom HEX input, and categorized keycode grid.
 
-use crate::app::{Message, OpenMadApp};
-use crate::theme::{
-    contrast_on, input_style, primary_button_style, secondary_button_style, type_scale,
-    AMBER_WARN, FONT_MEDIUM, GREEN_OK, SP_MD, SP_SM, TEXT_MUTED, TEXT_SECONDARY,
-};
-use crate::ui::components::{badge, card, keycode_picker, segmented};
-use crate::ui::icons::{icon, Icon};
-use iced::widget::{button, column, row, text, text_input, Space};
-use iced::{Alignment, Color, Element, Length};
+use crate::app::OpenMadApp;
+use crate::theme::{amber_warn, green_ok, text_muted, text_secondary, type_scale};
+use crate::ui::components::{badge, card, keycode_picker, primary_button, secondary_button, segmented};
+use crate::ui::icons::Icon;
+use gpui::{Context, Div, FontWeight, Hsla, div, prelude::*, px};
 use openmad_core::keycodes;
 use openmad_core::paths::profile_dir;
 use openmad_core::profile::{profile_path, Profile};
+use openmad_core::sampler::DeviceCommand;
 
 impl OpenMadApp {
-    pub fn view_keys_page(&self, accent: Color) -> Element<'_, Message> {
+    pub fn view_keys_page(&self, accent: Hsla, cx: &mut Context<Self>) -> Div {
         let l = self.lang;
 
-        let layer_items = [(0, "L0"), (1, "L1"), (2, "L2"), (3, "L3")];
-        let layer_seg = segmented(&layer_items, self.layer, accent, Message::SelectLayer);
+        let layer_items = [(0usize, "L0"), (1, "L1"), (2, "L2"), (3, "L3")];
+        let app_layer = cx.entity().clone();
+        let layer_seg = segmented("km-layer", &layer_items, self.layer, accent, move |layer, _, cx| {
+            app_layer.update(cx, |this, cx| {
+                this.layer = layer.min(3);
+                cx.notify();
+            });
+        });
 
         // Selected key badge
         let selected_badge = if let Some(&first_idx) = self.selected_keys.iter().next() {
@@ -30,12 +33,8 @@ impl OpenMadApp {
                 .config
                 .as_ref()
                 .and_then(|cfg| {
-                    let dec = keycodes::decode_keymap(
-                        &cfg.keymap,
-                        self.layer,
-                        self.snap.board.rows,
-                        cols,
-                    );
+                    let dec =
+                        keycodes::decode_keymap(&cfg.keymap, self.layer, self.snap.board.rows, cols);
                     dec.get(r).and_then(|row| row.get(c)).copied()
                 })
                 .unwrap_or(0);
@@ -47,7 +46,7 @@ impl OpenMadApp {
         } else {
             badge(
                 l.t("Selecione uma tecla acima", "Select a key above"),
-                TEXT_MUTED,
+                text_muted(),
             )
         };
 
@@ -73,105 +72,107 @@ impl OpenMadApp {
         let km_status_badge = if !has_prof_km {
             badge(
                 l.t("Perfil sem keymap salvo", "No keymap in profile"),
-                TEXT_MUTED,
+                text_muted(),
             )
         } else if let Some(0) = prof_km_diff {
-            badge(l.t("Keymap sincronizado", "Keymap in sync"), GREEN_OK)
+            badge(l.t("Keymap sincronizado", "Keymap in sync"), green_ok())
         } else if let Some(n) = prof_km_diff {
             badge(
                 format!(
                     "{n} {}",
                     l.t("tecla(s) diferem do perfil", "key(s) differ from profile")
                 ),
-                AMBER_WARN,
+                amber_warn(),
             )
         } else {
             badge(
                 l.t("Layout incompatível", "Incompatible layout"),
-                AMBER_WARN,
+                amber_warn(),
             )
         };
 
-        let header_actions = row![
-            selected_badge,
-            km_status_badge,
-            button(
-                row![
-                    icon(Icon::Download, 13, crate::theme::TEXT_PRIMARY),
-                    text(l.t("Capturar p/ Perfil", "Capture to Profile"))
-                        .size(type_scale::CAPTION + 1),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
+        let header_actions = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(selected_badge)
+            .child(km_status_badge)
+            .child(
+                secondary_button(
+                    "km-capture",
+                    l.t("Capturar p/ Perfil", "Capture to Profile"),
+                    Some(Icon::Download),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.capture_profile_keymap(cx))),
             )
-            .padding([6, 11])
-            .style(secondary_button_style)
-            .on_press(Message::CaptureProfileKeymap),
-            button(
-                row![
-                    icon(Icon::HardDrive, 13, contrast_on(accent)),
-                    text(l.t("Aplicar do Perfil (EEPROM)", "Apply Profile Keymap"))
-                        .size(type_scale::CAPTION + 1)
-                        .font(FONT_MEDIUM),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-            )
-            .padding([6, 12])
-            .style(primary_button_style(accent))
-            .on_press(Message::ApplyProfileKeymap),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
+            .child(
+                primary_button(
+                    "km-apply-profile",
+                    l.t("Aplicar do Perfil (EEPROM)", "Apply Profile Keymap"),
+                    Some(Icon::HardDrive),
+                    accent,
+                )
+                .on_click(cx.listener(|this, _, _, _| {
+                    if let Some(name) = this.selected_profile.clone() {
+                        this.sampler.send(DeviceCommand::ApplyProfileKeymap(name));
+                    }
+                })),
+            );
 
-        let custom_hex_row = row![
-            text(l.t("Código HEX personalizado:", "Custom HEX keycode:"))
-                .size(type_scale::CAPTION + 1)
-                .color(TEXT_SECONDARY),
-            text_input("0x0004", &self.custom_hex_input)
-                .on_input(Message::CustomHexInputChanged)
-                .on_submit(Message::AssignCustomHexKeycode)
-                .width(Length::Fixed(105.0))
-                .padding([5, 9])
-                .size(type_scale::CAPTION + 1)
-                .style(input_style(accent)),
-            button(
-                text(l.t("Atribuir HEX", "Assign HEX"))
-                    .size(type_scale::CAPTION + 1)
-                    .font(FONT_MEDIUM),
+        let custom_hex_row = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .text_size(px(type_scale::CAPTION + 0.5))
+                    .text_color(text_secondary())
+                    .child(l.t("Código HEX personalizado:", "Custom HEX keycode:")),
             )
-            .padding([6, 12])
-            .style(secondary_button_style)
-            .on_press(Message::AssignCustomHexKeycode),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
+            .child(div().w(px(110.0)).child(self.input_custom_hex.clone()))
+            .child(
+                secondary_button("assign-hex", l.t("Atribuir HEX", "Assign HEX"), None)
+                    .on_click(cx.listener(|this, _, _, cx| this.assign_custom_hex_keycode(cx))),
+            );
 
         let picker = keycode_picker(
             l,
             self.pick_tab,
+            &self.input_keycode_search,
             &self.keycode_search,
             accent,
-            Message::SelectKeyPickerTab,
-            Message::KeycodeSearchChanged,
-            Message::KeycodePicked,
+            cx,
         );
 
-        let body = column![
-            row![
-                text(l.t("Camada:", "Layer:"))
-                    .size(type_scale::CAPTION + 1)
-                    .font(FONT_MEDIUM)
-                    .color(TEXT_SECONDARY),
-                layer_seg,
-                Space::with_width(Length::Fill),
-                custom_hex_row,
-            ]
-            .spacing(SP_SM)
-            .align_y(Alignment::Center),
-            picker,
-        ]
-        .spacing(SP_MD);
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .w_full()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_size(px(type_scale::CAPTION + 0.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(text_secondary())
+                                    .child(l.t("Camada:", "Layer:")),
+                            )
+                            .child(layer_seg),
+                    )
+                    .child(custom_hex_row),
+            )
+            .child(picker);
 
         card(
             l.t("Remapear Teclas", "Keymap Assignment"),
@@ -182,8 +183,8 @@ impl OpenMadApp {
                 )
                 .to_string(),
             ),
-            Some(header_actions.into()),
-            body.into(),
+            Some(header_actions.into_any_element()),
+            body.into_any_element(),
         )
     }
 }
